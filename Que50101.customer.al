@@ -2,7 +2,7 @@ query 50101 customer
 {
     Caption = 'customer';
     QueryType = Normal;
-    
+
     elements
     {
         dataitem(Customer; Customer)
@@ -235,9 +235,7 @@ query 50101 customer
             column(InvoiceAmounts; "Invoice Amounts")
             {
             }
-            column(InvoiceCopies; "Invoice Copies")
-            {
-            }
+
             column(InvoiceDiscCode; "Invoice Disc. Code")
             {
             }
@@ -522,9 +520,9 @@ query 50101 customer
             }
         }
     }
-    
+
     trigger OnBeforeOpen()
     begin
-    
+
     end;
 }

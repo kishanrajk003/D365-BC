@@ -1,4 +1,4 @@
-codeunit 50106 "Whse Shipment Pick API"
+codeunit 50107 "Whse Shipment Pick API"
 {
     [ServiceEnabled]
     procedure PickShipment(shipmentNo: Code[20]): Text

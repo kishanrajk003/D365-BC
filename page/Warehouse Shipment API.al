@@ -128,4 +128,43 @@ page 50130 "Warehouse Shipment API"
                 end;
         end;
     end;
+
+    // Same as: Post Shipment -> Ship
+    [ServiceEnabled]
+    procedure Ship(var ActionContext: WebServiceActionContext)
+    begin
+        PostShipment(ActionContext, false);
+    end;
+
+    // Same as: Post Shipment -> Ship and Invoice
+    [ServiceEnabled]
+    procedure ShipAndInvoice(var ActionContext: WebServiceActionContext)
+    begin
+        PostShipment(ActionContext, true);
+    end;
+
+    local procedure PostShipment(var ActionContext: WebServiceActionContext; PostInvoice: Boolean)
+    var
+        WhseShptHeader: Record "Warehouse Shipment Header";
+        WhseShptLine: Record "Warehouse Shipment Line";
+        WhsePostShipment: Codeunit "Whse.-Post Shipment";
+    begin
+        WhseShptLine.SetRange("No.", Rec."No.");
+        if not WhseShptLine.FindFirst() then
+            Error('Warehouse shipment %1 has no lines.', Rec."No.");
+
+        WhsePostShipment.SetPostingSettings(PostInvoice); // false = Ship, true = Ship and Invoice
+        WhsePostShipment.SetPrint(false);
+        WhsePostShipment.Run(WhseShptLine);
+
+        ActionContext.SetObjectType(ObjectType::Page);
+        ActionContext.SetObjectId(Page::"Warehouse Shipment API");
+        ActionContext.AddEntityKey(Rec.FieldNo(SystemId), Rec.SystemId);
+
+        // Fully shipped shipments are removed; partially shipped ones remain
+        if WhseShptHeader.Get(Rec."No.") then
+            ActionContext.SetResultCode(WebServiceActionResultCode::Updated)
+        else
+            ActionContext.SetResultCode(WebServiceActionResultCode::Deleted);
+    end;
 }

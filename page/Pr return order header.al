@@ -4,9 +4,10 @@ page 50136 "Purchase Return Order API"
     APIPublisher = 'warehouse';
     APIGroup = 'wms';
     APIVersion = 'v1.0';
-    EntityName = 'returnOrder';
-    EntitySetName = 'returnOrders';
+    EntityName = 'purchaseReturnOrder';
+    EntitySetName = 'purchaseReturnOrders';
     SourceTable = "Purchase Header";
+    SourceTableView = where("Document Type" = const("Return Order"));
     ODataKeyFields = SystemId;
     Editable = false;
     DelayedInsert = true;
@@ -17,14 +18,13 @@ page 50136 "Purchase Return Order API"
         {
             repeater(Control1)
             {
-                // Header fields
                 field(id; Rec.SystemId)
                 {
                     Caption = 'Id';
                 }
-                field(number; Rec."No.")
+                field(no; Rec."No.")
                 {
-                    Caption = 'Number';
+                    Caption = 'No';
                 }
                 field(vendorNo; Rec."Buy-from Vendor No.")
                 {
@@ -34,39 +34,71 @@ page 50136 "Purchase Return Order API"
                 {
                     Caption = 'Vendor Name';
                 }
-                field(postingDate; Rec."Posting Date")
+                field(vendorAddress; Rec."Buy-from Address")
                 {
-                    Caption = 'Posting Date';
+                    Caption = 'Vendor Address';
                 }
-                field(status; Rec.Status)
+                field(vendorCity; Rec."Buy-from City")
                 {
-                    Caption = 'Status';
+                    Caption = 'Vendor City';
                 }
-                field(currencyCode; Rec."Currency Code")
+                field(vendorPostCode; Rec."Buy-from Post Code")
                 {
-                    Caption = 'Currency Code';
+                    Caption = 'Vendor Post Code';
+                }
+                field(vendorCountryRegionCode; Rec."Buy-from Country/Region Code")
+                {
+                    Caption = 'Vendor Country Region Code';
+                }
+                field(vendorCreditMemoNo; Rec."Vendor Cr. Memo No.")
+                {
+                    Caption = 'Vendor Credit Memo No';
                 }
                 field(locationCode; Rec."Location Code")
                 {
                     Caption = 'Location Code';
                 }
-
-                // EMBED LINES INSIDE HEADER
+                field(status; Rec.Status)
+                {
+                    Caption = 'Status';
+                }
+                field(assignedUserId; Rec."Assigned User ID")
+                {
+                    Caption = 'Assigned User Id';
+                }
+                field(postingDate; Rec."Posting Date")
+                {
+                    Caption = 'Posting Date';
+                }
+                field(documentDate; Rec."Document Date")
+                {
+                    Caption = 'Document Date';
+                }
+                field(currencyCode; Rec."Currency Code")
+                {
+                    Caption = 'Currency Code';
+                }
+                field(totalAmountExcludingTax; Rec.Amount)
+                {
+                    Caption = 'Total Amount Excluding Tax';
+                }
+                field(totalAmountIncludingTax; Rec."Amount Including VAT")
+                {
+                    Caption = 'Total Amount Including Tax';
+                }
                 part(lines; "Purchase Return Line API")
                 {
                     Caption = 'Lines';
-                    EntityName = 'returnOrderLine';
-                    EntitySetName = 'returnOrderLines';
-                    SubPageLink = "Document Type" = field("Document Type"),
-                                  "Document No." = field("No.");
+                    EntityName = 'purchaseReturnLine';
+                    EntitySetName = 'purchaseReturnLines';
+                    SubPageLink = "Document Type" = field("Document Type"), "Document No." = field("No.");
                 }
             }
         }
     }
 
-    // Filter to Return Orders only
-    trigger OnOpenPage()
+    trigger OnAfterGetRecord()
     begin
-        Rec.SetRange("Document Type", Rec."Document Type"::"Return Order");
+        Rec.CalcFields(Amount, "Amount Including VAT");
     end;
 }

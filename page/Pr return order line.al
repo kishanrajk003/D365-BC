@@ -4,8 +4,8 @@ page 50137 "Purchase Return Line API"
     APIPublisher = 'warehouse';
     APIGroup = 'wms';
     APIVersion = 'v1.0';
-    EntityName = 'returnOrderLine';
-    EntitySetName = 'returnOrderLines';
+    EntityName = 'purchaseReturnLine';
+    EntitySetName = 'purchaseReturnLines';
     SourceTable = "Purchase Line";
     ODataKeyFields = SystemId;
     Editable = false;
@@ -17,18 +17,17 @@ page 50137 "Purchase Return Line API"
         {
             repeater(Control1)
             {
-                // Line fields
                 field(id; Rec.SystemId)
                 {
                     Caption = 'Id';
                 }
-                field(documentNo; Rec."Document No.")
-                {
-                    Caption = 'Document No';
-                }
                 field(lineNo; Rec."Line No.")
                 {
                     Caption = 'Line No';
+                }
+                field(lineType; Rec.Type)
+                {
+                    Caption = 'Line Type';
                 }
                 field(itemNo; Rec."No.")
                 {
@@ -38,45 +37,58 @@ page 50137 "Purchase Return Line API"
                 {
                     Caption = 'Description';
                 }
-                field(quantity; Rec.Quantity)
+                field(variantCode; Rec."Variant Code")
                 {
-                    Caption = 'Quantity';
-                }
-                field(unitOfMeasureCode; Rec."Unit of Measure Code")
-                {
-                    Caption = 'Unit Of Measure Code';
-                }
-                field(unitCost; Rec."Direct Unit Cost")
-                {
-                    Caption = 'Unit Cost';
+                    Caption = 'Variant Code';
                 }
                 field(locationCode; Rec."Location Code")
                 {
                     Caption = 'Location Code';
                 }
+                field(binCode; Rec."Bin Code")
+                {
+                    Caption = 'Bin Code';
+                }
+                field(unitOfMeasureCode; Rec."Unit of Measure Code")
+                {
+                    Caption = 'Unit Of Measure Code';
+                }
+                field(quantity; Rec.Quantity)
+                {
+                    Caption = 'Quantity';
+                }
+                field(returnQtyToShip; Rec."Return Qty. to Ship")
+                {
+                    Caption = 'Return Qty To Ship';
+                }
+                field(returnQtyShipped; Rec."Return Qty. Shipped")
+                {
+                    Caption = 'Return Qty Shipped';
+                }
+                field(outstandingQuantity; Rec."Outstanding Quantity")
+                {
+                    Caption = 'Outstanding Quantity';
+                }
+                field(directUnitCost; Rec."Direct Unit Cost")
+                {
+                    Caption = 'Direct Unit Cost';
+                }
+                field(lineAmount; Rec."Line Amount")
+                {
+                    Caption = 'Line Amount';
+                }
                 field(returnReasonCode; Rec."Return Reason Code")
                 {
                     Caption = 'Return Reason Code';
                 }
-
-                // EMBED LOT/SERIAL TRACKING INSIDE EACH LINE
                 part(tracking; "Purchase Return Track API")
                 {
                     Caption = 'Tracking';
-                    EntityName = 'returntrackingLine';
-                    EntitySetName = 'trackingLines';
-                    SubPageLink = "Source Type" = const(39),
-                                  "Source Subtype" = const(5),
-                                  "Source ID" = field("Document No."),
-                                  "Source Ref. No." = field("Line No.");
+                    EntityName = 'purchaseReturnTrackingLine';
+                    EntitySetName = 'purchaseReturnTracking';
+                    SubPageLink = "Source Type" = const(39), "Source Subtype" = const(5), "Source ID" = field("Document No."), "Source Ref. No." = field("Line No.");
                 }
             }
         }
     }
-
-    // Filter to Return Order lines only
-    trigger OnOpenPage()
-    begin
-        Rec.SetRange("Document Type", Rec."Document Type"::"Return Order");
-    end;
 }

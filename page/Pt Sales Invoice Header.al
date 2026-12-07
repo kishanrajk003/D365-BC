@@ -21,17 +21,53 @@ page 50139 "Posted SalesInvoice Header API"
                 {
                     Caption = 'Id';
                 }
-                field(number; Rec."No.")
+                field(no; Rec."No.")
                 {
                     Caption = 'No';
                 }
-                field(externalDocumentNumber; Rec."External Document No.")
+                field(customerNo; Rec."Sell-to Customer No.")
+                {
+                    Caption = 'Customer No';
+                }
+                field(customerName; Rec."Sell-to Customer Name")
+                {
+                    Caption = 'Customer Name';
+                }
+                field(customerAddress; Rec."Sell-to Address")
+                {
+                    Caption = 'Customer Address';
+                }
+                field(customerCity; Rec."Sell-to City")
+                {
+                    Caption = 'Customer City';
+                }
+                field(customerPostCode; Rec."Sell-to Post Code")
+                {
+                    Caption = 'Customer Post Code';
+                }
+                field(customerCountryRegionCode; Rec."Sell-to Country/Region Code")
+                {
+                    Caption = 'Customer Country Region Code';
+                }
+                field(externalDocumentNo; Rec."External Document No.")
                 {
                     Caption = 'External Document No';
                 }
-                field(orderNumber; Rec."Order No.")
+                field(orderNo; Rec."Order No.")
                 {
                     Caption = 'Order No';
+                }
+                field(billToCustomerNo; Rec."Bill-to Customer No.")
+                {
+                    Caption = 'Bill-to Customer No';
+                }
+                field(shipToCode; Rec."Ship-to Code")
+                {
+                    Caption = 'Ship-to Code';
+                }
+                field(locationCode; Rec."Location Code")
+                {
+                    Caption = 'Location Code';
                 }
                 field(postingDate; Rec."Posting Date")
                 {
@@ -45,44 +81,22 @@ page 50139 "Posted SalesInvoice Header API"
                 {
                     Caption = 'Due Date';
                 }
-                field(customerNumber; Rec."Sell-to Customer No.")
-                {
-                    Caption = 'Customer No';
-                }
-                field(customerName; Rec."Sell-to Customer Name")
-                {
-                    Caption = 'Customer Name';
-                }
-                field(billToCustomerNumber; Rec."Bill-to Customer No.")
-                {
-                    Caption = 'Bill-to Customer No';
-                }
-                field(shipToCode; Rec."Ship-to Code")
-                {
-                    Caption = 'Ship-to Code';
-                }
-                field(locationCode; Rec."Location Code")
-                {
-                    Caption = 'Location Code';
-                }
                 field(currencyCode; Rec."Currency Code")
                 {
                     Caption = 'Currency Code';
                 }
                 field(totalAmountExcludingTax; Rec.Amount)
                 {
-                    Caption = 'Amount';
+                    Caption = 'Total Amount Excluding Tax';
                 }
                 field(totalAmountIncludingTax; Rec."Amount Including VAT")
                 {
-                    Caption = 'Amount Including VAT';
+                    Caption = 'Total Amount Including Tax';
                 }
                 field(lastModifiedDateTime; Rec.SystemModifiedAt)
                 {
                     Caption = 'Last Modified';
                 }
-
-                // Lines (each line embeds its own lot/serial tracking)
                 part(lines; "Posted Sales Inv Line API")
                 {
                     Caption = 'Lines';
@@ -93,4 +107,9 @@ page 50139 "Posted SalesInvoice Header API"
             }
         }
     }
+
+    trigger OnAfterGetRecord()
+    begin
+        Rec.CalcFields(Amount, "Amount Including VAT");
+    end;
 }

@@ -1,7 +1,7 @@
 codeunit 50109 "Warehouse Move"
 {
     [ServiceEnabled]
-    procedure MoveStock(itemNo: Code[20]; fromLocation: Code[10]; toLocation: Code[10]; quantity: Decimal; inTransitCode: Code[10]; serialNumbers: Text): Code[20]
+    procedure MoveStock(itemNo: Code[20]; fromLocation: Code[10]; toLocation: Code[10]; quantity: Decimal; inTransitCode: Code[10]; serialNumbers: Text; lotNo: Code[50]): Code[20]
     var
         TransferHeader: Record "Transfer Header";
         TransferLine: Record "Transfer Line";
@@ -44,9 +44,9 @@ codeunit 50109 "Warehouse Move"
         TransferLine.Validate("Qty. to Ship", quantity);
         TransferLine.Modify(true);
 
-        // Serial numbers (only needed for tracked items)
-        if serialNumbers <> '' then
-            AssignSerials(TransferLine, serialNumbers, quantity);
+        // Item tracking (only needed for tracked items)
+        if (serialNumbers <> '') or (lotNo <> '') then
+            AssignTracking(TransferLine, serialNumbers, lotNo, quantity);
 
         // Release, ship, receive
         TransferHeader.Get(DocNo);
@@ -61,31 +61,45 @@ codeunit 50109 "Warehouse Move"
         exit(DocNo);
     end;
 
-    local procedure AssignSerials(TransferLine: Record "Transfer Line"; serialNumbers: Text; quantity: Decimal)
+    local procedure AssignTracking(TransferLine: Record "Transfer Line"; serialNumbers: Text; lotNo: Code[50]; quantity: Decimal)
     var
-        ReservEntry: Record "Reservation Entry";
-        CreateReservEntry: Codeunit "Create Reserv. Entry";
         SerialList: List of [Text];
         SerialText: Text;
         SerialNo: Code[50];
     begin
+        if serialNumbers = '' then begin
+            // Lot tracking only: one entry for the whole quantity
+            CreateOutboundEntry(TransferLine, '', lotNo, quantity);
+            exit;
+        end;
+
+        // Serial tracking (with or without a lot): one entry per unit
         SerialList := serialNumbers.Split(',');
         if SerialList.Count() <> quantity then
             Error('You sent %1 serial numbers but the quantity is %2.', SerialList.Count(), quantity);
 
         foreach SerialText in SerialList do begin
             SerialNo := CopyStr(SerialText.Trim(), 1, MaxStrLen(SerialNo));
-
-            // Outbound side only (leaving the from location)
-            ReservEntry.Init();
-            ReservEntry."Serial No." := SerialNo;
-            CreateReservEntry.CreateReservEntryFor(
-                Database::"Transfer Line", 0, TransferLine."Document No.", '', 0,
-                TransferLine."Line No.", TransferLine."Qty. per Unit of Measure", -1, -1, ReservEntry);
-            CreateReservEntry.CreateEntry(
-                TransferLine."Item No.", TransferLine."Variant Code", TransferLine."Transfer-from Code",
-                TransferLine.Description, 0D, TransferLine."Shipment Date", 0,
-                Enum::"Reservation Status"::Surplus);
+            CreateOutboundEntry(TransferLine, SerialNo, lotNo, 1);
         end;
+    end;
+
+    local procedure CreateOutboundEntry(TransferLine: Record "Transfer Line"; SerialNo: Code[50]; LotNo: Code[50]; EntryQty: Decimal)
+    var
+        ReservEntry: Record "Reservation Entry";
+        CreateReservEntry: Codeunit "Create Reserv. Entry";
+    begin
+        ReservEntry.Init();
+        ReservEntry."Serial No." := SerialNo;
+        ReservEntry."Lot No." := LotNo;
+
+        // Outbound side only (leaving the from location)
+        CreateReservEntry.CreateReservEntryFor(
+            Database::"Transfer Line", 0, TransferLine."Document No.", '', 0,
+            TransferLine."Line No.", TransferLine."Qty. per Unit of Measure", -EntryQty, -EntryQty, ReservEntry);
+        CreateReservEntry.CreateEntry(
+            TransferLine."Item No.", TransferLine."Variant Code", TransferLine."Transfer-from Code",
+            TransferLine.Description, 0D, TransferLine."Shipment Date", 0,
+            Enum::"Reservation Status"::Surplus);
     end;
 }

@@ -15,6 +15,7 @@ codeunit 50109 "Warehouse Move"
         if quantity <= 0 then
             Error('Quantity must be greater than 0.');
 
+        // Direct posting is not possible when warehouse handling is required
         FromLoc.Get(fromLocation);
         ToLoc.Get(toLocation);
         if FromLoc."Require Shipment" then
@@ -22,6 +23,7 @@ codeunit 50109 "Warehouse Move"
         if ToLoc."Require Receive" then
             Error('Location %1 has Require Receive on. Direct transfer posting is not possible.', toLocation);
 
+        // Header
         TransferHeader.Init();
         TransferHeader.Insert(true);
         TransferHeader.Validate("Transfer-from Code", fromLocation);
@@ -30,6 +32,7 @@ codeunit 50109 "Warehouse Move"
         TransferHeader.Modify(true);
         DocNo := TransferHeader."No.";
 
+        // Line
         TransferLine.Init();
         TransferLine."Document No." := DocNo;
         TransferLine."Line No." := 10000;
@@ -41,9 +44,11 @@ codeunit 50109 "Warehouse Move"
         TransferLine.Validate("Qty. to Ship", quantity);
         TransferLine.Modify(true);
 
+        // Serial numbers (only needed for tracked items)
         if serialNumbers <> '' then
             AssignSerials(TransferLine, serialNumbers, quantity);
 
+        // Release, ship, receive
         TransferHeader.Get(DocNo);
         ReleaseTransferDoc.Run(TransferHeader);
 
@@ -71,7 +76,7 @@ codeunit 50109 "Warehouse Move"
         foreach SerialText in SerialList do begin
             SerialNo := CopyStr(SerialText.Trim(), 1, MaxStrLen(SerialNo));
 
-            // Outbound side (leaving the from location)
+            // Outbound side only (leaving the from location)
             ReservEntry.Init();
             ReservEntry."Serial No." := SerialNo;
             CreateReservEntry.CreateReservEntryFor(
@@ -80,17 +85,6 @@ codeunit 50109 "Warehouse Move"
             CreateReservEntry.CreateEntry(
                 TransferLine."Item No.", TransferLine."Variant Code", TransferLine."Transfer-from Code",
                 TransferLine.Description, 0D, TransferLine."Shipment Date", 0,
-                Enum::"Reservation Status"::Surplus);
-
-            // Inbound side (arriving at the to location)
-            ReservEntry.Init();
-            ReservEntry."Serial No." := SerialNo;
-            CreateReservEntry.CreateReservEntryFor(
-                Database::"Transfer Line", 1, TransferLine."Document No.", '', 0,
-                TransferLine."Line No.", TransferLine."Qty. per Unit of Measure", 1, 1, ReservEntry);
-            CreateReservEntry.CreateEntry(
-                TransferLine."Item No.", TransferLine."Variant Code", TransferLine."Transfer-to Code",
-                TransferLine.Description, TransferLine."Receipt Date", 0D, 0,
                 Enum::"Reservation Status"::Surplus);
         end;
     end;

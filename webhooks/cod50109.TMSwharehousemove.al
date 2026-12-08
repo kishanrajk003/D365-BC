@@ -1,7 +1,7 @@
 codeunit 50109 "Warehouse Move"
 {
     [ServiceEnabled]
-    procedure MoveStock(itemNo: Code[20]; fromLocation: Code[10]; toLocation: Code[10]; quantity: Decimal; inTransitCode: Code[10]): Code[20]
+    procedure MoveStock(itemNo: Code[20]; fromLocation: Code[10]; toLocation: Code[10]; quantity: Decimal; inTransitCode: Code[10]; serialNumbers: Text): Code[20]
     var
         TransferHeader: Record "Transfer Header";
         TransferLine: Record "Transfer Line";
@@ -15,7 +15,6 @@ codeunit 50109 "Warehouse Move"
         if quantity <= 0 then
             Error('Quantity must be greater than 0.');
 
-        // Direct posting is not possible when warehouse handling is required
         FromLoc.Get(fromLocation);
         ToLoc.Get(toLocation);
         if FromLoc."Require Shipment" then
@@ -23,7 +22,6 @@ codeunit 50109 "Warehouse Move"
         if ToLoc."Require Receive" then
             Error('Location %1 has Require Receive on. Direct transfer posting is not possible.', toLocation);
 
-        // Header
         TransferHeader.Init();
         TransferHeader.Insert(true);
         TransferHeader.Validate("Transfer-from Code", fromLocation);
@@ -32,7 +30,6 @@ codeunit 50109 "Warehouse Move"
         TransferHeader.Modify(true);
         DocNo := TransferHeader."No.";
 
-        // Line
         TransferLine.Init();
         TransferLine."Document No." := DocNo;
         TransferLine."Line No." := 10000;
@@ -40,15 +37,13 @@ codeunit 50109 "Warehouse Move"
         TransferLine.Validate(Quantity, quantity);
         TransferLine.Insert(true);
 
-        // Make sure the quantities to ship and receive are set
         TransferLine.Get(DocNo, 10000);
         TransferLine.Validate("Qty. to Ship", quantity);
         TransferLine.Modify(true);
 
-        if TransferLine."Qty. to Ship" = 0 then
-            Error('Qty. to Ship is 0 on the transfer line for item %1.', itemNo);
+        if serialNumbers <> '' then
+            AssignSerials(TransferLine, serialNumbers, quantity);
 
-        // Release, ship, receive
         TransferHeader.Get(DocNo);
         ReleaseTransferDoc.Run(TransferHeader);
 
@@ -59,5 +54,44 @@ codeunit 50109 "Warehouse Move"
         PostReceipt.Run(TransferHeader);
 
         exit(DocNo);
+    end;
+
+    local procedure AssignSerials(TransferLine: Record "Transfer Line"; serialNumbers: Text; quantity: Decimal)
+    var
+        ReservEntry: Record "Reservation Entry";
+        CreateReservEntry: Codeunit "Create Reserv. Entry";
+        SerialList: List of [Text];
+        SerialText: Text;
+        SerialNo: Code[50];
+    begin
+        SerialList := serialNumbers.Split(',');
+        if SerialList.Count() <> quantity then
+            Error('You sent %1 serial numbers but the quantity is %2.', SerialList.Count(), quantity);
+
+        foreach SerialText in SerialList do begin
+            SerialNo := CopyStr(SerialText.Trim(), 1, MaxStrLen(SerialNo));
+
+            // Outbound side (leaving the from location)
+            ReservEntry.Init();
+            ReservEntry."Serial No." := SerialNo;
+            CreateReservEntry.CreateReservEntryFor(
+                Database::"Transfer Line", 0, TransferLine."Document No.", '', 0,
+                TransferLine."Line No.", TransferLine."Qty. per Unit of Measure", -1, -1, ReservEntry);
+            CreateReservEntry.CreateEntry(
+                TransferLine."Item No.", TransferLine."Variant Code", TransferLine."Transfer-from Code",
+                TransferLine.Description, 0D, TransferLine."Shipment Date", 0,
+                Enum::"Reservation Status"::Surplus);
+
+            // Inbound side (arriving at the to location)
+            ReservEntry.Init();
+            ReservEntry."Serial No." := SerialNo;
+            CreateReservEntry.CreateReservEntryFor(
+                Database::"Transfer Line", 1, TransferLine."Document No.", '', 0,
+                TransferLine."Line No.", TransferLine."Qty. per Unit of Measure", 1, 1, ReservEntry);
+            CreateReservEntry.CreateEntry(
+                TransferLine."Item No.", TransferLine."Variant Code", TransferLine."Transfer-to Code",
+                TransferLine.Description, TransferLine."Receipt Date", 0D, 0,
+                Enum::"Reservation Status"::Surplus);
+        end;
     end;
 }

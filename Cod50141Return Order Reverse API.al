@@ -73,6 +73,57 @@ codeunit 50141 "Return Order Reverse API"
         exit(ResultText);
     end;
 
+    // Same as Post on the return order page. postingOption: Receive | Invoice | Receive and Invoice
+    [ServiceEnabled]
+    procedure PostReturnOrder(returnOrderNo: Code[20]; postingOption: Text): Text
+    var
+        SalesHeader: Record "Sales Header";
+        ReturnRcptHeader: Record "Return Receipt Header";
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+        Result: JsonObject;
+        ResultText: Text;
+    begin
+        if not SalesHeader.Get(SalesHeader."Document Type"::"Return Order", returnOrderNo) then
+            Error('Sales return order %1 was not found.', returnOrderNo);
+
+        case LowerCase(postingOption) of
+            'receive':
+                begin
+                    SalesHeader.Receive := true;
+                    SalesHeader.Invoice := false;
+                end;
+            'invoice':
+                begin
+                    SalesHeader.Receive := false;
+                    SalesHeader.Invoice := true;
+                end;
+            'receive and invoice', '':
+                begin
+                    SalesHeader.Receive := true;
+                    SalesHeader.Invoice := true;
+                end;
+            else
+                Error('postingOption must be: Receive, Invoice or Receive and Invoice.');
+        end;
+
+        if not Codeunit.Run(Codeunit::"Sales-Post", SalesHeader) then
+            Error(GetLastErrorText());
+
+        Result.Add('returnOrderNo', returnOrderNo);
+        Result.Add('postingOption', postingOption);
+
+        ReturnRcptHeader.SetRange("Return Order No.", returnOrderNo);
+        if ReturnRcptHeader.FindLast() then
+            Result.Add('postedReturnReceiptNo', ReturnRcptHeader."No.");
+
+        SalesCrMemoHeader.SetRange("Return Order No.", returnOrderNo);
+        if SalesCrMemoHeader.FindLast() then
+            Result.Add('postedCreditMemoNo', SalesCrMemoHeader."No.");
+
+        Result.WriteTo(ResultText);
+        exit(ResultText);
+    end;
+
     local procedure ProcessLine(var SalesHeader: Record "Sales Header"; postedDocumentType: Text; postedDocumentNo: Code[20]; headerLocationCode: Code[10]; LineObj: JsonObject; IsFirst: Boolean; var LinesNotCopied: Integer; var MissingExCostRevLink: Boolean): JsonObject
     var
         SalesLine: Record "Sales Line";

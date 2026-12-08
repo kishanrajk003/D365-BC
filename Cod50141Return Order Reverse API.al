@@ -1,11 +1,16 @@
 codeunit 50141 "Return Order Reverse API"
 {
-    // Creates a sales return order and copies lines from a posted document in one call
+    // lines = JSON array sent as text, e.g.
+    // [{"itemNo":"1900-S","quantity":2,"returnReasonCode":"DAMAGED"},{"itemNo":"1906-S","lineNo":20000,"quantity":1,"locationCode":"EAST"}]
     [ServiceEnabled]
-    procedure CreateReturnOrderFromPosted(customerNo: Code[20]; externalDocumentNo: Text; postedDocumentType: Text; postedDocumentNo: Code[20]; itemNo: Code[20]; lineNos: Text; quantity: Decimal; returnReasonCode: Code[10]; locationCode: Code[10]): Text
+    procedure CreateReturnOrderFromPosted(customerNo: Code[20]; externalDocumentNo: Text; postedDocumentType: Text; postedDocumentNo: Code[20]; locationCode: Code[10]; lines: Text): Text
     var
         SalesHeader: Record "Sales Header";
+        Location: Record Location;
     begin
+        if (locationCode <> '') and not Location.Get(locationCode) then
+            Error('Location Code %1 does not exist.', locationCode);
+
         SalesHeader.Init();
         SalesHeader."Document Type" := SalesHeader."Document Type"::"Return Order";
         SalesHeader.Insert(true);
@@ -18,162 +23,238 @@ codeunit 50141 "Return Order Reverse API"
             SalesHeader.Validate("Location Code", locationCode);
         SalesHeader.Modify(true);
 
-        exit(GetPostedDocumentLines(SalesHeader."No.", postedDocumentType, postedDocumentNo, itemNo, lineNos, quantity, returnReasonCode, locationCode));
+        exit(GetPostedDocumentLines(SalesHeader."No.", postedDocumentType, postedDocumentNo, locationCode, lines));
     end;
 
-    // Same as the "Get Posted Document Lines to Reverse" action on an existing return order
-    // quantity: 0 = keep full returnable quantity; > 0 = set this quantity on the copied item line
-    // returnReasonCode / locationCode: '' = keep what was copied; otherwise set on all copied item lines
+    // Same as "Get Posted Document Lines to Reverse" on an existing return order, for several items at once
     [ServiceEnabled]
-    procedure GetPostedDocumentLines(returnOrderNo: Code[20]; postedDocumentType: Text; postedDocumentNo: Code[20]; itemNo: Code[20]; lineNos: Text; quantity: Decimal; returnReasonCode: Code[10]; locationCode: Code[10]): Text
+    procedure GetPostedDocumentLines(returnOrderNo: Code[20]; postedDocumentType: Text; postedDocumentNo: Code[20]; locationCode: Code[10]; lines: Text): Text
     var
         SalesHeader: Record "Sales Header";
-        SalesLine: Record "Sales Line";
-        SalesShptLine: Record "Sales Shipment Line";
-        SalesInvLine: Record "Sales Invoice Line";
-        SalesCrMemoLine: Record "Sales Cr.Memo Line";
-        ReturnRcptLine: Record "Return Receipt Line";
-        ReturnReason: Record "Return Reason";
-        Location: Record Location;
         ReleaseSalesDocument: Codeunit "Release Sales Document";
-        CopyDocMgt: Codeunit "Copy Document Mgt.";
+        LinesArray: JsonArray;
+        LineToken: JsonToken;
         Result: JsonObject;
+        ResultLines: JsonArray;
         ResultText: Text;
-        LineFilter: Text;
-        LinesFound: Integer;
         LinesNotCopied: Integer;
-        LastLineNo: Integer;
         MissingExCostRevLink: Boolean;
+        IsFirst: Boolean;
     begin
         if not SalesHeader.Get(SalesHeader."Document Type"::"Return Order", returnOrderNo) then
             Error('Sales return order %1 was not found.', returnOrderNo);
 
-        // Check codes up front so we fail before copying anything
-        if quantity < 0 then
-            Error('quantity cannot be negative.');
-        if (returnReasonCode <> '') and not ReturnReason.Get(returnReasonCode) then
-            Error('Return Reason Code %1 does not exist.', returnReasonCode);
-        if (locationCode <> '') and not Location.Get(locationCode) then
-            Error('Location Code %1 does not exist.', locationCode);
+        if lines = '' then
+            Error('lines is required, e.g. [{"itemNo":"1900-S","quantity":2}]');
+        if not LinesArray.ReadFrom(lines) then
+            Error('lines must be a JSON array, e.g. [{"itemNo":"1900-S","quantity":2}]');
+        if LinesArray.Count() = 0 then
+            Error('lines must contain at least one line.');
 
         if SalesHeader.Status = SalesHeader.Status::Released then
             ReleaseSalesDocument.PerformManualReopen(SalesHeader);
 
-        // Optional filters: itemNo = only that item, lineNos = "10000,20000" only those lines
-        LineFilter := ConvertStr(lineNos, ',', '|');
+        IsFirst := true;
+        foreach LineToken in LinesArray do begin
+            if not LineToken.IsObject() then
+                Error('Each entry in lines must be a JSON object.');
+            ResultLines.Add(ProcessLine(SalesHeader, postedDocumentType, postedDocumentNo, locationCode,
+              LineToken.AsObject(), IsFirst, LinesNotCopied, MissingExCostRevLink));
+            IsFirst := false;
+        end;
 
-        // Remember the last existing line so we can find the newly copied lines afterwards
+        Result.Add('returnOrderNo', returnOrderNo);
+        Result.Add('postedDocumentType', postedDocumentType);
+        Result.Add('postedDocumentNo', postedDocumentNo);
+        Result.Add('linesNotCopied', LinesNotCopied);
+        Result.Add('missingCostReversalLink', MissingExCostRevLink);
+        Result.Add('lines', ResultLines);
+        Result.WriteTo(ResultText);
+        exit(ResultText);
+    end;
+
+    local procedure ProcessLine(var SalesHeader: Record "Sales Header"; postedDocumentType: Text; postedDocumentNo: Code[20]; headerLocationCode: Code[10]; LineObj: JsonObject; IsFirst: Boolean; var LinesNotCopied: Integer; var MissingExCostRevLink: Boolean): JsonObject
+    var
+        SalesLine: Record "Sales Line";
+        ReturnReason: Record "Return Reason";
+        Location: Record Location;
+        LineResult: JsonObject;
+        ItemNo: Code[20];
+        ReturnReasonCode: Code[10];
+        LineLocationCode: Code[10];
+        Quantity: Decimal;
+        PostedLineNo: Integer;
+        LastLineNo: Integer;
+        LinesFound: Integer;
+        ItemLineCount: Integer;
+        NotCopied: Integer;
+        MissingLink: Boolean;
+    begin
+        ItemNo := CopyStr(GetText(LineObj, 'itemNo'), 1, MaxStrLen(ItemNo));
+        PostedLineNo := GetInteger(LineObj, 'lineNo');
+        Quantity := GetDecimal(LineObj, 'quantity');
+        ReturnReasonCode := CopyStr(GetText(LineObj, 'returnReasonCode'), 1, MaxStrLen(ReturnReasonCode));
+        LineLocationCode := CopyStr(GetText(LineObj, 'locationCode'), 1, MaxStrLen(LineLocationCode));
+        if LineLocationCode = '' then
+            LineLocationCode := headerLocationCode;
+
+        if (ItemNo = '') and (PostedLineNo = 0) then
+            Error('Each line needs itemNo or lineNo.');
+        if Quantity < 0 then
+            Error('quantity cannot be negative (item %1).', ItemNo);
+        if (ReturnReasonCode <> '') and not ReturnReason.Get(ReturnReasonCode) then
+            Error('Return Reason Code %1 does not exist.', ReturnReasonCode);
+        if (LineLocationCode <> '') and not Location.Get(LineLocationCode) then
+            Error('Location Code %1 does not exist.', LineLocationCode);
+
+        // Remember the last existing line so we can find the lines copied for this entry
         SalesLine.SetRange("Document Type", SalesHeader."Document Type");
         SalesLine.SetRange("Document No.", SalesHeader."No.");
         if SalesLine.FindLast() then
             LastLineNo := SalesLine."Line No.";
 
+        LinesFound := CopyPostedLines(SalesHeader, postedDocumentType, postedDocumentNo, ItemNo, PostedLineNo, NotCopied, MissingLink);
+        if LinesFound = 0 then
+            Error('No lines found for item %1 (line %2) in %3 %4 for customer %5.',
+              ItemNo, PostedLineNo, postedDocumentType, postedDocumentNo, SalesHeader."Sell-to Customer No.");
+        LinesNotCopied += NotCopied;
+        if MissingLink then
+            MissingExCostRevLink := true;
+
+        SalesLine.SetFilter("Line No.", '>%1', LastLineNo);
+
+        // Each copy adds its own "Invoice No. ...:" text line; keep only the first one
+        if not IsFirst then begin
+            SalesLine.SetRange(Type, SalesLine.Type::" ");
+            SalesLine.DeleteAll(true);
+        end;
+
+        SalesLine.SetRange(Type, SalesLine.Type::Item);
+        if ItemNo <> '' then
+            SalesLine.SetRange("No.", ItemNo);
+        ItemLineCount := SalesLine.Count();
+        if ItemLineCount = 0 then
+            Error('Item %1 could not be copied. It may already be fully returned.', ItemNo);
+        if (Quantity <> 0) and (ItemLineCount > 1) then
+            Error('Item %1 appears on %2 lines of %3. Add lineNo to pick one.', ItemNo, ItemLineCount, postedDocumentNo);
+
+        SalesLine.FindSet(true);
+        repeat
+            // Return reason first: its default location (if any) must not override the one sent
+            if ReturnReasonCode <> '' then
+                SalesLine.Validate("Return Reason Code", ReturnReasonCode);
+            if LineLocationCode <> '' then
+                SalesLine.Validate("Location Code", LineLocationCode);
+            if Quantity <> 0 then begin
+                if Quantity > SalesLine.Quantity then
+                    Error('Return quantity %1 exceeds the returnable quantity %2 for item %3.', Quantity, SalesLine.Quantity, SalesLine."No.");
+                SalesLine.Validate(Quantity, Quantity);
+            end;
+            SalesLine.Modify(true);
+        until SalesLine.Next() = 0;
+
+        LineResult.Add('itemNo', SalesLine."No.");
+        LineResult.Add('returnOrderLineNo', SalesLine."Line No.");
+        LineResult.Add('quantity', SalesLine.Quantity);
+        LineResult.Add('returnReasonCode', SalesLine."Return Reason Code");
+        LineResult.Add('locationCode', SalesLine."Location Code");
+        exit(LineResult);
+    end;
+
+    local procedure CopyPostedLines(var SalesHeader: Record "Sales Header"; postedDocumentType: Text; postedDocumentNo: Code[20]; ItemNo: Code[20]; PostedLineNo: Integer; var NotCopied: Integer; var MissingLink: Boolean): Integer
+    var
+        SalesShptLine: Record "Sales Shipment Line";
+        SalesInvLine: Record "Sales Invoice Line";
+        SalesCrMemoLine: Record "Sales Cr.Memo Line";
+        ReturnRcptLine: Record "Return Receipt Line";
+        CopyDocMgt: Codeunit "Copy Document Mgt.";
+        LinesFound: Integer;
+    begin
         case LowerCase(postedDocumentType) of
             'posted shipment':
                 begin
                     SalesShptLine.SetRange("Document No.", postedDocumentNo);
                     SalesShptLine.SetRange("Sell-to Customer No.", SalesHeader."Sell-to Customer No.");
-                    if itemNo <> '' then
-                        SalesShptLine.SetRange("No.", itemNo);
-                    if LineFilter <> '' then
-                        SalesShptLine.SetFilter("Line No.", LineFilter);
+                    if ItemNo <> '' then
+                        SalesShptLine.SetRange("No.", ItemNo);
+                    if PostedLineNo <> 0 then
+                        SalesShptLine.SetRange("Line No.", PostedLineNo);
                     LinesFound := SalesShptLine.Count();
                     if LinesFound > 0 then
-                        CopyDocMgt.CopySalesShptLinesToDoc(SalesHeader, SalesShptLine, LinesNotCopied, MissingExCostRevLink);
+                        CopyDocMgt.CopySalesShptLinesToDoc(SalesHeader, SalesShptLine, NotCopied, MissingLink);
                 end;
             'posted invoice':
                 begin
                     SalesInvLine.SetRange("Document No.", postedDocumentNo);
                     SalesInvLine.SetRange("Sell-to Customer No.", SalesHeader."Sell-to Customer No.");
-                    if itemNo <> '' then
-                        SalesInvLine.SetRange("No.", itemNo);
-                    if LineFilter <> '' then
-                        SalesInvLine.SetFilter("Line No.", LineFilter);
+                    if ItemNo <> '' then
+                        SalesInvLine.SetRange("No.", ItemNo);
+                    if PostedLineNo <> 0 then
+                        SalesInvLine.SetRange("Line No.", PostedLineNo);
                     LinesFound := SalesInvLine.Count();
                     if LinesFound > 0 then
-                        CopyDocMgt.CopySalesInvLinesToDoc(SalesHeader, SalesInvLine, LinesNotCopied, MissingExCostRevLink);
+                        CopyDocMgt.CopySalesInvLinesToDoc(SalesHeader, SalesInvLine, NotCopied, MissingLink);
                 end;
             'posted credit memo':
                 begin
                     SalesCrMemoLine.SetRange("Document No.", postedDocumentNo);
                     SalesCrMemoLine.SetRange("Sell-to Customer No.", SalesHeader."Sell-to Customer No.");
-                    if itemNo <> '' then
-                        SalesCrMemoLine.SetRange("No.", itemNo);
-                    if LineFilter <> '' then
-                        SalesCrMemoLine.SetFilter("Line No.", LineFilter);
+                    if ItemNo <> '' then
+                        SalesCrMemoLine.SetRange("No.", ItemNo);
+                    if PostedLineNo <> 0 then
+                        SalesCrMemoLine.SetRange("Line No.", PostedLineNo);
                     LinesFound := SalesCrMemoLine.Count();
                     if LinesFound > 0 then
-                        CopyDocMgt.CopySalesCrMemoLinesToDoc(SalesHeader, SalesCrMemoLine, LinesNotCopied, MissingExCostRevLink);
+                        CopyDocMgt.CopySalesCrMemoLinesToDoc(SalesHeader, SalesCrMemoLine, NotCopied, MissingLink);
                 end;
             'posted return receipt':
                 begin
                     ReturnRcptLine.SetRange("Document No.", postedDocumentNo);
                     ReturnRcptLine.SetRange("Sell-to Customer No.", SalesHeader."Sell-to Customer No.");
-                    if itemNo <> '' then
-                        ReturnRcptLine.SetRange("No.", itemNo);
-                    if LineFilter <> '' then
-                        ReturnRcptLine.SetFilter("Line No.", LineFilter);
+                    if ItemNo <> '' then
+                        ReturnRcptLine.SetRange("No.", ItemNo);
+                    if PostedLineNo <> 0 then
+                        ReturnRcptLine.SetRange("Line No.", PostedLineNo);
                     LinesFound := ReturnRcptLine.Count();
                     if LinesFound > 0 then
-                        CopyDocMgt.CopySalesReturnRcptLinesToDoc(SalesHeader, ReturnRcptLine, LinesNotCopied, MissingExCostRevLink);
+                        CopyDocMgt.CopySalesReturnRcptLinesToDoc(SalesHeader, ReturnRcptLine, NotCopied, MissingLink);
                 end;
             else
                 Error('postedDocumentType must be: Posted Shipment, Posted Invoice, Posted Credit Memo or Posted Return Receipt.');
         end;
-
-        if LinesFound = 0 then
-            Error('No lines found in %1 %2 for customer %3.', postedDocumentType, postedDocumentNo, SalesHeader."Sell-to Customer No.");
-
-        ApplyLineValues(SalesHeader, LastLineNo, itemNo, quantity, returnReasonCode, locationCode);
-
-        Result.Add('returnOrderNo', returnOrderNo);
-        Result.Add('postedDocumentType', postedDocumentType);
-        Result.Add('postedDocumentNo', postedDocumentNo);
-        Result.Add('linesFound', LinesFound);
-        Result.Add('linesNotCopied', LinesNotCopied);
-        Result.Add('missingCostReversalLink', MissingExCostRevLink);
-        Result.Add('quantity', quantity);
-        Result.Add('returnReasonCode', returnReasonCode);
-        Result.Add('locationCode', locationCode);
-        Result.WriteTo(ResultText);
-        exit(ResultText);
+        exit(LinesFound);
     end;
 
-    local procedure ApplyLineValues(SalesHeader: Record "Sales Header"; FromLineNo: Integer; itemNo: Code[20]; quantity: Decimal; returnReasonCode: Code[10]; locationCode: Code[10])
+    local procedure GetText(JObj: JsonObject; KeyName: Text): Text
     var
-        SalesLine: Record "Sales Line";
-        ItemLineCount: Integer;
+        JTok: JsonToken;
     begin
-        if (quantity = 0) and (returnReasonCode = '') and (locationCode = '') then
-            exit;
+        if JObj.Get(KeyName, JTok) then
+            if JTok.IsValue() then
+                if not JTok.AsValue().IsNull() then
+                    exit(JTok.AsValue().AsText());
+        exit('');
+    end;
 
-        // Only the item lines copied in this call (skips the "Invoice No. ...:" text lines)
-        SalesLine.SetRange("Document Type", SalesHeader."Document Type");
-        SalesLine.SetRange("Document No.", SalesHeader."No.");
-        SalesLine.SetFilter("Line No.", '>%1', FromLineNo);
-        SalesLine.SetRange(Type, SalesLine.Type::Item);
-        if itemNo <> '' then
-            SalesLine.SetRange("No.", itemNo);
+    local procedure GetDecimal(JObj: JsonObject; KeyName: Text): Decimal
+    var
+        JTok: JsonToken;
+    begin
+        if JObj.Get(KeyName, JTok) then
+            if JTok.IsValue() then
+                if not JTok.AsValue().IsNull() then
+                    exit(JTok.AsValue().AsDecimal());
+        exit(0);
+    end;
 
-        ItemLineCount := SalesLine.Count();
-        if ItemLineCount = 0 then
-            Error('No item lines were copied, so quantity, return reason or location cannot be applied.');
-        if (quantity <> 0) and (ItemLineCount > 1) then
-            Error('quantity applies to one line, but %1 item lines were copied. Use itemNo or lineNos to pick one.', ItemLineCount);
-
-        SalesLine.FindSet(true);
-        repeat
-            // Return reason first: its default location (if any) must not override the one sent
-            if returnReasonCode <> '' then
-                SalesLine.Validate("Return Reason Code", returnReasonCode);
-            if locationCode <> '' then
-                SalesLine.Validate("Location Code", locationCode);
-            if quantity <> 0 then begin
-                if quantity > SalesLine.Quantity then
-                    Error('Return quantity %1 exceeds the returnable quantity %2 for item %3.', quantity, SalesLine.Quantity, SalesLine."No.");
-                SalesLine.Validate(Quantity, quantity);
-            end;
-            SalesLine.Modify(true);
-        until SalesLine.Next() = 0;
+    local procedure GetInteger(JObj: JsonObject; KeyName: Text): Integer
+    var
+        JTok: JsonToken;
+    begin
+        if JObj.Get(KeyName, JTok) then
+            if JTok.IsValue() then
+                if not JTok.AsValue().IsNull() then
+                    exit(JTok.AsValue().AsInteger());
+        exit(0);
     end;
 }

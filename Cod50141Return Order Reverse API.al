@@ -2,6 +2,8 @@ codeunit 50141 "Return Order Reverse API"
 {
     // lines = JSON array sent as text, e.g.
     // [{"itemNo":"1900-S","quantity":2,"returnReasonCode":"DAMAGED"},{"itemNo":"1906-S","lineNo":20000,"quantity":1,"locationCode":"EAST"}]
+    // For serial tracked items send serialNumbers instead of quantity:
+    // [{"itemNo":"1996-S","serialNumbers":["SN00037","SN00038"],"returnReasonCode":"DAMAGED"}]
     [ServiceEnabled]
     procedure CreateReturnOrderFromPosted(customerNo: Code[20]; externalDocumentNo: Text; postedDocumentType: Text; postedDocumentNo: Code[20]; locationCode: Code[10]; lines: Text): Text
     var
@@ -124,11 +126,14 @@ codeunit 50141 "Return Order Reverse API"
         exit(ResultText);
     end;
 
+    // CHANGED: serialNumbers support
     local procedure ProcessLine(var SalesHeader: Record "Sales Header"; postedDocumentType: Text; postedDocumentNo: Code[20]; headerLocationCode: Code[10]; LineObj: JsonObject; IsFirst: Boolean; var LinesNotCopied: Integer; var MissingExCostRevLink: Boolean): JsonObject
     var
         SalesLine: Record "Sales Line";
         ReturnReason: Record "Return Reason";
         Location: Record Location;
+        TempKeptTracking: Record "Reservation Entry" temporary;
+        SerialList: List of [Text];
         LineResult: JsonObject;
         ItemNo: Code[20];
         ReturnReasonCode: Code[10];
@@ -148,11 +153,15 @@ codeunit 50141 "Return Order Reverse API"
         LineLocationCode := CopyStr(GetText(LineObj, 'locationCode'), 1, MaxStrLen(LineLocationCode));
         if LineLocationCode = '' then
             LineLocationCode := headerLocationCode;
+        GetTextList(LineObj, 'serialNumbers', SerialList);
 
         if (ItemNo = '') and (PostedLineNo = 0) then
             Error('Each line needs itemNo or lineNo.');
         if Quantity < 0 then
             Error('quantity cannot be negative (item %1).', ItemNo);
+        if (SerialList.Count() > 0) and (Quantity <> 0) and (Quantity <> SerialList.Count()) then
+            Error('quantity %1 does not match the %2 serial numbers sent (item %3). Send only serialNumbers.', Quantity, SerialList.Count(), ItemNo);
+        CheckNoDuplicateSerials(SerialList);
         if (ReturnReasonCode <> '') and not ReturnReason.Get(ReturnReasonCode) then
             Error('Return Reason Code %1 does not exist.', ReturnReasonCode);
         if (LineLocationCode <> '') and not Location.Get(LineLocationCode) then
@@ -186,7 +195,7 @@ codeunit 50141 "Return Order Reverse API"
         ItemLineCount := SalesLine.Count();
         if ItemLineCount = 0 then
             Error('Item %1 could not be copied. It may already be fully returned.', ItemNo);
-        if (Quantity <> 0) and (ItemLineCount > 1) then
+        if ((Quantity <> 0) or (SerialList.Count() > 0)) and (ItemLineCount > 1) then
             Error('Item %1 appears on %2 lines of %3. Add lineNo to pick one.', ItemNo, ItemLineCount, postedDocumentNo);
 
         SalesLine.FindSet(true);
@@ -196,13 +205,21 @@ codeunit 50141 "Return Order Reverse API"
                 SalesLine.Validate("Return Reason Code", ReturnReasonCode);
             if LineLocationCode <> '' then
                 SalesLine.Validate("Location Code", LineLocationCode);
-            // CHANGED: quantity sent by the API now goes to Return Qty. to Receive.
-            // Quantity stays as copied from the posted document.
-            if Quantity <> 0 then begin
-                if Quantity > SalesLine.Quantity then
-                    Error('Return quantity %1 exceeds the returnable quantity %2 for item %3.', Quantity, SalesLine.Quantity, SalesLine."No.");
-                SalesLine.Validate("Return Qty. to Receive", Quantity);
-            end;
+
+            if SerialList.Count() > 0 then begin
+                // CHANGED: keep only the returned serials, then set Quantity and Return Qty. to Receive
+                if SerialList.Count() > SalesLine.Quantity then
+                    Error('%1 serial numbers sent but only %2 can be returned for item %3.', SerialList.Count(), SalesLine.Quantity, SalesLine."No.");
+                KeepOnlyReturnedSerials(SalesLine, SerialList, TempKeptTracking);
+                SalesLine.Validate(Quantity, SerialList.Count());
+                SalesLine.Validate("Return Qty. to Receive", SerialList.Count());
+                RestoreApplFromItemEntry(SalesLine, TempKeptTracking);
+            end else
+                if Quantity <> 0 then begin
+                    if Quantity > SalesLine.Quantity then
+                        Error('Return quantity %1 exceeds the returnable quantity %2 for item %3.', Quantity, SalesLine.Quantity, SalesLine."No.");
+                    SalesLine.Validate("Return Qty. to Receive", Quantity);
+                end;
             SalesLine.Modify(true);
         until SalesLine.Next() = 0;
 
@@ -212,7 +229,145 @@ codeunit 50141 "Return Order Reverse API"
         LineResult.Add('returnQtyToReceive', SalesLine."Return Qty. to Receive");
         LineResult.Add('returnReasonCode', SalesLine."Return Reason Code");
         LineResult.Add('locationCode', SalesLine."Location Code");
+        if SerialList.Count() > 0 then
+            LineResult.Add('serialNumbers', BuildSerialResult(SalesLine));
         exit(LineResult);
+    end;
+
+    // NEW: delete tracking for serials not sent, keep Appl.-from Item Entry on the others
+    local procedure KeepOnlyReturnedSerials(SalesLine: Record "Sales Line"; SerialList: List of [Text]; var TempKeptTracking: Record "Reservation Entry" temporary)
+    var
+        ReservEntry: Record "Reservation Entry";
+        Serial: Text;
+    begin
+        TempKeptTracking.Reset();
+        TempKeptTracking.DeleteAll();
+
+        // 1. Every serial sent must exist on the copied line
+        foreach Serial in SerialList do begin
+            SetTrackingFilters(ReservEntry, SalesLine);
+            ReservEntry.SetRange("Serial No.", CopyStr(Serial, 1, MaxStrLen(ReservEntry."Serial No.")));
+            if not ReservEntry.FindFirst() then
+                Error('Serial No. %1 is not available to return for item %2 on the posted document.', Serial, SalesLine."No.");
+        end;
+
+        // 2. Delete the other serials, keep the sent ones
+        SetTrackingFilters(ReservEntry, SalesLine);
+        ReservEntry.SetFilter("Serial No.", '<>%1', '');
+        if ReservEntry.FindSet(true) then
+            repeat
+                if IsSerialInList(SerialList, ReservEntry."Serial No.") then begin
+                    if ReservEntry."Appl.-from Item Entry" = 0 then begin
+                        ReservEntry."Appl.-from Item Entry" := FindOriginalSaleEntryNo(SalesLine, ReservEntry."Serial No.");
+                        ReservEntry.Modify();
+                    end;
+                    TempKeptTracking := ReservEntry;
+                    TempKeptTracking.Insert();
+                end else
+                    ReservEntry.Delete(true);
+            until ReservEntry.Next() = 0;
+    end;
+
+    // NEW: after Quantity is changed, make sure Appl.-from Item Entry is still on the kept serials
+    local procedure RestoreApplFromItemEntry(SalesLine: Record "Sales Line"; var TempKeptTracking: Record "Reservation Entry" temporary)
+    var
+        ReservEntry: Record "Reservation Entry";
+    begin
+        if TempKeptTracking.FindSet() then
+            repeat
+                if TempKeptTracking."Appl.-from Item Entry" <> 0 then begin
+                    SetTrackingFilters(ReservEntry, SalesLine);
+                    ReservEntry.SetRange("Serial No.", TempKeptTracking."Serial No.");
+                    if ReservEntry.FindFirst() then
+                        if ReservEntry."Appl.-from Item Entry" <> TempKeptTracking."Appl.-from Item Entry" then begin
+                            ReservEntry."Appl.-from Item Entry" := TempKeptTracking."Appl.-from Item Entry";
+                            ReservEntry.Modify();
+                        end;
+                end;
+            until TempKeptTracking.Next() = 0;
+    end;
+
+    // NEW: fallback when the copy left Appl.-from Item Entry at 0. Finds the original sale entry of this serial
+    local procedure FindOriginalSaleEntryNo(SalesLine: Record "Sales Line"; SerialNo: Code[50]): Integer
+    var
+        ItemLedgEntry: Record "Item Ledger Entry";
+    begin
+        ItemLedgEntry.SetRange("Item No.", SalesLine."No.");
+        ItemLedgEntry.SetRange("Serial No.", SerialNo);
+        ItemLedgEntry.SetRange("Entry Type", ItemLedgEntry."Entry Type"::Sale);
+        ItemLedgEntry.SetRange(Positive, false);
+        ItemLedgEntry.SetRange("Source Type", ItemLedgEntry."Source Type"::Customer);
+        ItemLedgEntry.SetRange("Source No.", SalesLine."Sell-to Customer No.");
+        ItemLedgEntry.SetFilter("Shipped Qty. Not Returned", '<0');
+        if ItemLedgEntry.FindLast() then
+            exit(ItemLedgEntry."Entry No.");
+        exit(0);
+    end;
+
+    // NEW: shows the serials and their Appl.-from Item Entry in the response
+    local procedure BuildSerialResult(SalesLine: Record "Sales Line"): JsonArray
+    var
+        ReservEntry: Record "Reservation Entry";
+        SerialResult: JsonObject;
+        SerialArray: JsonArray;
+    begin
+        SetTrackingFilters(ReservEntry, SalesLine);
+        ReservEntry.SetFilter("Serial No.", '<>%1', '');
+        if ReservEntry.FindSet() then
+            repeat
+                Clear(SerialResult);
+                SerialResult.Add('serialNo', ReservEntry."Serial No.");
+                SerialResult.Add('applFromItemEntry', ReservEntry."Appl.-from Item Entry");
+                SerialArray.Add(SerialResult);
+            until ReservEntry.Next() = 0;
+        exit(SerialArray);
+    end;
+
+    local procedure SetTrackingFilters(var ReservEntry: Record "Reservation Entry"; SalesLine: Record "Sales Line")
+    begin
+        ReservEntry.Reset();
+        ReservEntry.SetRange("Source Type", Database::"Sales Line");
+        ReservEntry.SetRange("Source Subtype", SalesLine."Document Type".AsInteger());
+        ReservEntry.SetRange("Source ID", SalesLine."Document No.");
+        ReservEntry.SetRange("Source Ref. No.", SalesLine."Line No.");
+    end;
+
+    local procedure IsSerialInList(SerialList: List of [Text]; SerialNo: Text): Boolean
+    var
+        Serial: Text;
+    begin
+        foreach Serial in SerialList do
+            if UpperCase(Serial) = UpperCase(SerialNo) then
+                exit(true);
+        exit(false);
+    end;
+
+    local procedure CheckNoDuplicateSerials(SerialList: List of [Text])
+    var
+        Seen: List of [Text];
+        Serial: Text;
+    begin
+        foreach Serial in SerialList do begin
+            if IsSerialInList(Seen, Serial) then
+                Error('Serial No. %1 is sent more than once.', Serial);
+            Seen.Add(Serial);
+        end;
+    end;
+
+    local procedure GetTextList(JObj: JsonObject; KeyName: Text; var Result: List of [Text])
+    var
+        JTok: JsonToken;
+        JItem: JsonToken;
+        JArr: JsonArray;
+    begin
+        if JObj.Get(KeyName, JTok) then
+            if JTok.IsArray() then begin
+                JArr := JTok.AsArray();
+                foreach JItem in JArr do
+                    if JItem.IsValue() then
+                        if not JItem.AsValue().IsNull() then
+                            Result.Add(JItem.AsValue().AsText());
+            end;
     end;
 
     local procedure CopyPostedLines(var SalesHeader: Record "Sales Header"; postedDocumentType: Text; postedDocumentNo: Code[20]; ItemNo: Code[20]; PostedLineNo: Integer; var NotCopied: Integer; var MissingLink: Boolean): Integer

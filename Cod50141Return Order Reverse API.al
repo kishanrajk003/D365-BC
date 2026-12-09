@@ -196,10 +196,12 @@ codeunit 50141 "Return Order Reverse API"
                 SalesLine.Validate("Return Reason Code", ReturnReasonCode);
             if LineLocationCode <> '' then
                 SalesLine.Validate("Location Code", LineLocationCode);
+            // CHANGED: quantity sent by the API now goes to Return Qty. to Receive.
+            // Quantity stays as copied from the posted document.
             if Quantity <> 0 then begin
                 if Quantity > SalesLine.Quantity then
                     Error('Return quantity %1 exceeds the returnable quantity %2 for item %3.', Quantity, SalesLine.Quantity, SalesLine."No.");
-                SalesLine.Validate(Quantity, Quantity);
+                SalesLine.Validate("Return Qty. to Receive", Quantity);
             end;
             SalesLine.Modify(true);
         until SalesLine.Next() = 0;
@@ -207,6 +209,7 @@ codeunit 50141 "Return Order Reverse API"
         LineResult.Add('itemNo', SalesLine."No.");
         LineResult.Add('returnOrderLineNo', SalesLine."Line No.");
         LineResult.Add('quantity', SalesLine.Quantity);
+        LineResult.Add('returnQtyToReceive', SalesLine."Return Qty. to Receive");
         LineResult.Add('returnReasonCode', SalesLine."Return Reason Code");
         LineResult.Add('locationCode', SalesLine."Location Code");
         exit(LineResult);

@@ -1,4 +1,4 @@
-codeunit 50109 "Warehouse Move"
+codeunit 50111 "Warehouse Move"
 {
     [ServiceEnabled]
     procedure MoveStock(itemNo: Code[20]; fromLocation: Code[10]; toLocation: Code[10]; quantity: Decimal; inTransitCode: Code[10]; serialNumbers: Text; lotNo: Code[50]): Code[20]

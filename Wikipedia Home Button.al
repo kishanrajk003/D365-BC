@@ -4,16 +4,24 @@ pageextension 50149 "Wikipedia Home Button" extends "Business Manager Role Cente
     {
         addlast(Embedding)
         {
-            action(OpenWikipedia)
+            action(OpenTransmide)
             {
                 ApplicationArea = All;
-                Caption = 'Transmide';
-                ToolTip = 'Opens Transmide inside Business Central.';
+                Caption = 'TransMinds';
+                ToolTip = 'Opens Transmide in a new browser tab.';
                 Image = Navigate;
-                RunObject = page "Wikipedia Viewer";
+                RunObject = codeunit "Open Transmide";
             }
         }
     }
+}
+
+codeunit 50145 "Open Transmide"
+{
+    trigger OnRun()
+    begin
+        Hyperlink('http://103.79.222.11:8084/odoo');
+    end;
 }
 
 page 50144 "Wikipedia Viewer"
@@ -32,7 +40,7 @@ page 50144 "Wikipedia Viewer"
 
                 trigger ControlAddInReady(CallbackUrl: Text)
                 begin
-                    CurrPage.Wikipedia.Navigate('https://en.wikipedia.org');
+                    CurrPage.Wikipedia.Navigate('http://103.79.222.11:8084/odoo');
                 end;
             }
         }
@@ -41,10 +49,12 @@ page 50144 "Wikipedia Viewer"
 
 permissionsetextension 50110 "Wikipedia Viewer TMS Permission" extends "TMS WEBHOOK EXEC"
 {
-    Permissions = page "Wikipedia Viewer" = X;
+    Permissions = page "Wikipedia Viewer" = X,
+                  codeunit "Open Transmide" = X;
 }
 
 permissionsetextension 50111 "Wikipedia Viewer Basic Permission" extends "D365 BASIC"
 {
-    Permissions = page "Wikipedia Viewer" = X;
+    Permissions = page "Wikipedia Viewer" = X,
+                  codeunit "Open Transmide" = X;
 }

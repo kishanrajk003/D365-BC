@@ -7,7 +7,7 @@ pageextension 50105 "TMS Sales Order Sync" extends "Sales Order"
             action(TMSSyncToOdoo)
             {
                 ApplicationArea = All;
-                Caption = 'Sync to Odoo';
+                Caption = 'Sync to Transminds';
                 ToolTip = 'Sends this sales order, with all its lines, to Odoo now.';
                 Image = SendTo;
 

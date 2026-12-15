@@ -7,7 +7,7 @@ pageextension 50106 "TMS Whse Shipment Sync" extends "Warehouse Shipment"
             action(TMSSyncToOdoo)
             {
                 ApplicationArea = All;
-                Caption = 'Sync to Odoo';
+                Caption = 'Sync to Transminds';
                 ToolTip = 'Sends this warehouse shipment, with its lines and item tracking, to Odoo now.';
                 Image = SendTo;
 

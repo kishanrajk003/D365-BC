@@ -7,7 +7,7 @@ pageextension 50103 "TMS Location Card Sync" extends "Location Card"
             action(TMSSyncToOdoo)
             {
                 ApplicationArea = All;
-                Caption = 'Sync to Odoo';
+                Caption = 'Sync to Transminds';
                 ToolTip = 'Sends this location to Odoo now.';
                 Image = SendTo;
 

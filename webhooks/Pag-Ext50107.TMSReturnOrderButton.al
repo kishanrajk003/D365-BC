@@ -8,7 +8,7 @@ pageextension 50107 "TMS Return Order Button" extends "Sales Return Order"
             action(TMSSendToOdoo)
             {
                 ApplicationArea = All;
-                Caption = 'Send to Odoo (TMS)';
+                Caption = 'Send to Transminds';
                 Image = SendTo;
                 ToolTip = 'Sends this return order, with its lines and lot/serial numbers, to Odoo so the pickup can be planned.';
 

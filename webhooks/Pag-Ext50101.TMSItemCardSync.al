@@ -7,7 +7,7 @@ pageextension 50101 "TMS Item Card Sync" extends "Item Card"
             action(TMSSyncToOdoo)
             {
                 ApplicationArea = All;
-                Caption = 'Sync to Odoo';
+                Caption = 'Sync to Transminds';
                 ToolTip = 'Sends this item to Odoo now.';
                 Image = SendTo;
 

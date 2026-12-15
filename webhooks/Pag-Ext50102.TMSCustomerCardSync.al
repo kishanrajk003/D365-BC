@@ -7,7 +7,7 @@ pageextension 50102 "TMS Customer Card Sync" extends "Customer Card"
             action(TMSSyncToOdoo)
             {
                 ApplicationArea = All;
-                Caption = 'Sync to Odoo';
+                Caption = 'Sync to Transminds';
                 ToolTip = 'Sends this customer and its ship-to addresses to Odoo now.';
                 Image = SendTo;
 

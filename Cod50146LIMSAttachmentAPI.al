@@ -1,4 +1,4 @@
-codeunit 50221 "LIMS Attachment API"
+codeunit 50146 "LIMS Attachment API"
 {
     // Entry point for LIMS. Publish as a web service named LIMSAttach.
     procedure AttachToSalesOrder(OrderNo: Code[20]; FileName: Text; Base64Content: Text; LimsReportId: Text): Text

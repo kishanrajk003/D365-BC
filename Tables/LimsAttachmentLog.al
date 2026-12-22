@@ -1,4 +1,4 @@
-table 50145 "Lims Atachment Log"
+table 50145 "LIMS Attachment Log"
 {
     Caption = 'LIMS Attachment Log';
     DataClassification = CustomerContent;

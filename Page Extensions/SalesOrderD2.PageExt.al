@@ -1,37 +1,37 @@
-pageextension 50134 "Sales Order D2" extends "Sales Order"
+pageextension 50134 "LIMS Sales Order" extends "Sales Order"
 {
     layout
     {
         addlast(General)
         {
-            field("D2 Order No."; Rec."D2 Order No.") { ApplicationArea = All; }
+            field("LIMS Sent"; Rec."LIMS Sent") { ApplicationArea = All; }
         }
     }
     actions
     {
         addlast(processing)
         {
-            action(SendToD2)
+            action(SendToLIMS)
             {
                 ApplicationArea = All;
-                Caption = 'Create Sales Invoice';
-                ToolTip = 'Creates a draft sales invoice from this order through the API.';
+                Caption = 'Send to LIMS';
+                ToolTip = 'Sends this order to LIMS as a sample.';
                 Image = SendTo;
 
                 trigger OnAction()
                 var
-                    D2: Codeunit "D2 Integration";
+                    Lims: Codeunit "LIMS Integration";
                 begin
                     CurrPage.SaveRecord();
                     Commit();
-                    D2.SendInvoice(Rec);
+                    Lims.SendSample(Rec);
                     CurrPage.Update(false);
                 end;
             }
         }
         addlast(Category_Process)
         {
-            actionref(SendToD2_Promoted; SendToD2) { }
+            actionref(SendToLIMS_Promoted; SendToLIMS) { }
         }
     }
 }

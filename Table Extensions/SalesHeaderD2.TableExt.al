@@ -1,10 +1,10 @@
-tableextension 50102 "Sales Header D2" extends "Sales Header"
+tableextension 50102 "LIMS Sales Header" extends "Sales Header"
 {
     fields
     {
-        field(50100; "D2 Order No."; Code[20])
+        field(50110; "LIMS Sent"; Boolean)
         {
-            Caption = 'D2 Invoice No.';
+            Caption = 'Sent to LIMS';
             Editable = false;
             DataClassification = CustomerContent;
         }

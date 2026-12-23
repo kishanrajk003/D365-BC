@@ -1,14 +1,8 @@
-permissionset 50148 "LIMS API"
+permissionset 50147 "SO Attach"
 {
     Assignable = true;
-    Caption = 'LIMS Attachment API';
-
     Permissions =
-        codeunit "LIMS Attachment API" = X,
-        codeunit "LIMS Attach Worker" = X,
-        tabledata "LIMS Attachment Log" = RIMD,
-        tabledata "Document Attachment" = RIMD,
-        tabledata "Tenant Media" = RIMD,
+        codeunit "Sales Order Attach" = X,
         tabledata "Sales Header" = R,
-        tabledata "Sales Invoice Header" = R;
+        tabledata "Document Attachment" = RIMD;
 }

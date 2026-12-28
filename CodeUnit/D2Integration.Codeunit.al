@@ -2,12 +2,31 @@ codeunit 50134 "LIMS Integration"
 {
     procedure SendSample(var SalesHeader: Record "Sales Header")
     var
+        ResponseText, ErrorText : Text;
+        StatusCode: Integer;
+    begin
+        if TrySend(SalesHeader, StatusCode, ResponseText) then begin
+            SalesHeader."LIMS Sent" := true;
+            SalesHeader.Modify(false);
+            AddLog(SalesHeader."No.", true, StatusCode, 'Sent successfully to LIMS.', ResponseText);
+            Message('Sent successfully to LIMS.');
+        end else begin
+            ErrorText := GetLastErrorText();
+            AddLog(SalesHeader."No.", false, StatusCode, ErrorText, ResponseText);
+            Commit(); // keeps the log when the error is shown
+            Error(ErrorText);
+        end;
+    end;
+
+    [TryFunction]
+    local procedure TrySend(SalesHeader: Record "Sales Header"; var StatusCode: Integer; var ResponseText: Text)
+    var
         Setup: Record "LIMS API Setup";
         Client: HttpClient;
         Content: HttpContent;
         Headers: HttpHeaders;
         Response: HttpResponseMessage;
-        ApiKey, ResponseText : Text;
+        ApiKey: Text;
     begin
         if SalesHeader."LIMS Sent" then
             Error('Order %1 was already sent to LIMS.', SalesHeader."No.");
@@ -26,13 +45,30 @@ codeunit 50134 "LIMS Integration"
 
         if not Client.Post(Setup."API URL", Content, Response) then
             Error('Could not reach LIMS. %1', GetLastErrorText());
+
+        StatusCode := Response.HttpStatusCode();
         Response.Content().ReadAs(ResponseText);
         if not Response.IsSuccessStatusCode() then
-            Error('LIMS returned %1: %2', Response.HttpStatusCode(), ResponseText);
+            Error('LIMS returned %1: %2', StatusCode, ResponseText);
+    end;
 
-        SalesHeader."LIMS Sent" := true;
-        SalesHeader.Modify(false);
-        Message('Sample sent to LIMS.');
+    local procedure AddLog(OrderNo: Code[20]; Success: Boolean; StatusCode: Integer; MessageText: Text; ResponseText: Text)
+    var
+        Log: Record "LIMS Send Log";
+    begin
+        Log.Init();
+        Log."Entry No." := 0;
+        Log."Sales Order No." := OrderNo;
+        Log."Sent At" := CurrentDateTime();
+        Log."Sent By" := CopyStr(UserId(), 1, MaxStrLen(Log."Sent By"));
+        if Success then
+            Log.Status := Log.Status::Success
+        else
+            Log.Status := Log.Status::Failed;
+        Log."HTTP Status Code" := StatusCode;
+        Log.Message := CopyStr(MessageText, 1, MaxStrLen(Log.Message));
+        Log.Response := CopyStr(ResponseText, 1, MaxStrLen(Log.Response));
+        Log.Insert();
     end;
 
     local procedure BuildJson(SalesHeader: Record "Sales Header") Payload: Text
@@ -59,7 +95,7 @@ codeunit 50134 "LIMS Integration"
         Values.Add('remarks', SalesHeader."External Document No.");
         Values.Add('batchSize', SalesLine.Quantity);
 
-        // Hardcoded (yellow cells)
+        // Hardcoded
         Values.Add('sampledBy', 2);
         Values.Add('sampleType', 8);
         Values.Add('noOfDrumsSampled', 1);
@@ -73,9 +109,9 @@ codeunit 50134 "LIMS Integration"
         Values.Add('packSizeUnit', 1);
         Values.Add('sampleSize', 1);
         Values.Add('sampleSizeUnit', 1);
-        Values.Add('manufacturingDate', '08/2026'); // MM/YYYY, year can't be in the future
+        Values.Add('manufacturingDate', '08/2026');
         Values.Add('expiryDateType', 'Retest Date');
-        Values.Add('expiryDate', '08/2028');        // MM/YYYY
+        Values.Add('expiryDate', '08/2028');
         Values.Add('markAsApi', false);
         Values.Add('sendToMicrobiology', false);
         Values.Add('sendForRetention', false);

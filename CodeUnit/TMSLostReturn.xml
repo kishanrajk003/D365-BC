@@ -1,0 +1,10 @@
+﻿<ExportedData>
+  <TenantWebServiceCollection>
+    <TenantWebService>
+      <ObjectType>CodeUnit</ObjectType>
+      <ObjectID>50119</ObjectID>
+      <ServiceName>TMSLostReturn</ServiceName>
+      <Published>true</Published>
+    </TenantWebService>
+  </TenantWebServiceCollection>
+</ExportedData>

@@ -8,5 +8,9 @@ tableextension 50102 "LIMS Sales Header" extends "Sales Header"
             Editable = false;
             DataClassification = CustomerContent;
         }
+        field(50123; "Create Replacement"; Boolean)
+        {
+            DataClassification = CustomerContent;
+        }
     }
 }

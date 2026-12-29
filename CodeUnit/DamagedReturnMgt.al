@@ -1,9 +1,23 @@
 codeunit 50160 "Damaged Return Mgt"
 {
-    procedure CreateReturnOrder(ShptLine: Record "Sales Shipment Line"; SerialNo: Code[50]): Code[20]
+    procedure CreateReturnHeader(ShptLine: Record "Sales Shipment Line"; var Header: Record "Sales Header")
     var
         ShptHeader: Record "Sales Shipment Header";
-        Header: Record "Sales Header";
+    begin
+        ShptHeader.Get(ShptLine."Document No.");
+
+        Header.Init();
+        Header."Document Type" := Header."Document Type"::"Return Order";
+        Header."No." := '';
+        Header.Insert(true);
+        Header.Validate("Sell-to Customer No.", ShptHeader."Sell-to Customer No.");
+        Header.Validate("Currency Code", ShptHeader."Currency Code");
+        Header."External Document No." := ShptHeader."External Document No.";
+        Header.Modify(true);
+    end;
+
+    procedure AddSerialLine(Header: Record "Sales Header"; ShptLine: Record "Sales Shipment Line"; SerialNo: Code[50]; LineNo: Integer)
+    var
         Line: Record "Sales Line";
         Reason: Record "Return Reason";
         ItemEntry: Record "Item Ledger Entry";
@@ -18,8 +32,7 @@ codeunit 50160 "Damaged Return Mgt"
         ItemEntry.SetRange("Document No.", ShptLine."Document No.");
         ItemEntry.SetRange("Document Line No.", ShptLine."Line No.");
         ItemEntry.SetRange("Serial No.", SerialNo);
-        if not ItemEntry.FindFirst() then
-            Error('Serial number %1 is not on shipment %2.', SerialNo, ShptLine."Document No.");
+        ItemEntry.FindFirst();
         if ItemEntry."Shipped Qty. Not Returned" = 0 then
             Error('Serial number %1 has already been returned.', SerialNo);
 
@@ -28,25 +41,15 @@ codeunit 50160 "Damaged Return Mgt"
         Pending.SetRange("Item No.", ShptLine."No.");
         Pending.SetRange("Serial No.", SerialNo);
         if not Pending.IsEmpty() then
-            Error('Serial number %1 is already on a return order.', SerialNo);
+            Error('Serial number %1 is already on a return order or was sent twice.', SerialNo);
 
         Reason.Get('DAMAGED');
         Reason.TestField("Default Location Code");
-        ShptHeader.Get(ShptLine."Document No.");
-
-        Header.Init();
-        Header."Document Type" := Header."Document Type"::"Return Order";
-        Header."No." := '';
-        Header.Insert(true);
-        Header.Validate("Sell-to Customer No.", ShptHeader."Sell-to Customer No.");
-        Header.Validate("Currency Code", ShptHeader."Currency Code");
-        Header."External Document No." := ShptHeader."External Document No.";
-        Header.Modify(true);
 
         Line.Init();
         Line."Document Type" := Header."Document Type";
         Line."Document No." := Header."No.";
-        Line."Line No." := 10000;
+        Line."Line No." := LineNo;
         Line.Validate(Type, Line.Type::Item);
         Line.Validate("No.", ShptLine."No.");
         Line.Validate("Variant Code", ShptLine."Variant Code");
@@ -56,11 +59,11 @@ codeunit 50160 "Damaged Return Mgt"
         Line.Validate(Quantity, 1);
         Line.Validate("Unit Price", ShptLine."Unit Price");
         Line.Validate("Line Discount %", ShptLine."Line Discount %");
+        Line.Validate("Return Qty. to Receive", 1);
         Line."Damaged Shipment No." := ShptLine."Document No.";
         Line."Damaged Shipment Line No." := ShptLine."Line No.";
         Line.Insert(true);
 
-        // assign the returned serial and lot number to the return line
         Tracking."Serial No." := SerialNo;
         Tracking."Lot No." := ItemEntry."Lot No.";
         CreateReserv.SetApplyFromEntryNo(ItemEntry."Entry No.");
@@ -70,13 +73,12 @@ codeunit 50160 "Damaged Return Mgt"
         CreateReserv.CreateEntry(
             Line."No.", Line."Variant Code", Line."Location Code", Line.Description,
             WorkDate(), 0D, 0, Enum::"Reservation Status"::Surplus);
-
-        exit(Header."No.");
     end;
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"Sales-Post", 'OnAfterPostSalesDoc', '', false, false)]
     local procedure HandleDamagedReceipt(RetRcpHdrNo: Code[20])
     var
+        RcptHeader: Record "Return Receipt Header";
         RcptLine: Record "Return Receipt Line";
     begin
         if RetRcpHdrNo = '' then
@@ -93,7 +95,9 @@ codeunit 50160 "Damaged Return Mgt"
             PostScrap(RcptLine);
         until RcptLine.Next() = 0;
 
-        CreateReplacementOrder(RetRcpHdrNo, RcptLine);
+        RcptHeader.Get(RetRcpHdrNo);
+        if RcptHeader."Create Replacement" then
+            CreateReplacementOrder(RetRcpHdrNo, RcptLine);
     end;
 
     local procedure PostScrap(RcptLine: Record "Return Receipt Line")

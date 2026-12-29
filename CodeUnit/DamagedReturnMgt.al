@@ -16,7 +16,7 @@ codeunit 50160 "Damaged Return Mgt"
         Header.Modify(true);
     end;
 
-    procedure AddSerialLine(Header: Record "Sales Header"; ShptLine: Record "Sales Shipment Line"; SerialNo: Code[50]; LineNo: Integer)
+    procedure AddSerialLine(Header: Record "Sales Header"; ShptLine: Record "Sales Shipment Line"; SerialNo: Code[50]; LineNo: Integer; ReasonCode: Code[10]; LocationCode: Code[10])
     var
         Line: Record "Sales Line";
         Reason: Record "Return Reason";
@@ -43,8 +43,13 @@ codeunit 50160 "Damaged Return Mgt"
         if not Pending.IsEmpty() then
             Error('Serial number %1 is already on a return order or was sent twice.', SerialNo);
 
-        Reason.Get('DAMAGED');
-        Reason.TestField("Default Location Code");
+        if ReasonCode = '' then
+            ReasonCode := 'DAMAGED';
+        Reason.Get(ReasonCode);
+        if LocationCode = '' then begin
+            Reason.TestField("Default Location Code");
+            LocationCode := Reason."Default Location Code";
+        end;
 
         Line.Init();
         Line."Document Type" := Header."Document Type";
@@ -54,7 +59,7 @@ codeunit 50160 "Damaged Return Mgt"
         Line.Validate("No.", ShptLine."No.");
         Line.Validate("Variant Code", ShptLine."Variant Code");
         Line.Validate("Return Reason Code", Reason.Code);
-        Line.Validate("Location Code", Reason."Default Location Code");
+        Line.Validate("Location Code", LocationCode);
         Line.Validate("Unit of Measure Code", ShptLine."Unit of Measure Code");
         Line.Validate(Quantity, 1);
         Line.Validate("Unit Price", ShptLine."Unit Price");
@@ -86,7 +91,7 @@ codeunit 50160 "Damaged Return Mgt"
 
         RcptLine.SetRange("Document No.", RetRcpHdrNo);
         RcptLine.SetRange(Type, RcptLine.Type::Item);
-        RcptLine.SetRange("Return Reason Code", 'DAMAGED');
+        RcptLine.SetFilter("Damaged Shipment No.", '<>%1', '');
         RcptLine.SetFilter(Quantity, '>0');
         if not RcptLine.FindSet() then
             exit;

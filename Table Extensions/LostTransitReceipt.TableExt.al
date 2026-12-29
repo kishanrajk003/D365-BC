@@ -17,11 +17,7 @@ tableextension 50116 "TMS Lost Transit Receipt" extends "Return Receipt Header"
             DataClassification = CustomerContent;
             Editable = false;
         }
-        field(50123; "Create Replacement"; Boolean)
-        {
-            DataClassification = CustomerContent;
-            Editable = false;
-        }
+
     }
     keys
     {

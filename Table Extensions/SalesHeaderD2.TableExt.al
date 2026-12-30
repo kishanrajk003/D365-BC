@@ -8,5 +8,6 @@ tableextension 50102 "LIMS Sales Header" extends "Sales Header"
             Editable = false;
             DataClassification = CustomerContent;
         }
+
     }
 }

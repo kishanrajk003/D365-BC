@@ -1,61 +1,104 @@
 codeunit 50161 "Damaged Return API"
 {
-    procedure ProcessDamaged(invoiceNo: Code[20]; serialNo: Code[50]): Text
+    procedure ProcessDamaged(shipmentNo: Code[20]; serialNo: Text; backOrder: Boolean; returnReasonCode: Code[10]; locationCode: Code[10]): Text
     var
-        Invoice: Record "Sales Invoice Header";
-        ItemEntry: Record "Item Ledger Entry";
-        ValueEntry: Record "Value Entry";
+        Shipment: Record "Sales Shipment Header";
         ShptLine: Record "Sales Shipment Line";
+        ItemEntry: Record "Item Ledger Entry";
+        Invoice: Record "Sales Invoice Header";
         Header: Record "Sales Header";
-        Line: Record "Sales Line";
         NewOrder: Record "Sales Header";
         DamagedMgt: Codeunit "Damaged Return Mgt";
         SalesPost: Codeunit "Sales-Post";
-        ReturnNo: Code[20];
-        Found: Boolean;
+        OneSerial: Text;
+        InvoiceNo: Code[20];
+        FirstInvoiceNo: Code[20];
+        LineNo: Integer;
+        SerialCount: Integer;
+        InvoicedCount: Integer;
+        SameInvoice: Boolean;
+        Result: Text;
     begin
-        Invoice.Get(invoiceNo);
+        Shipment.Get(shipmentNo);
+        SameInvoice := true;
 
-        // find the shipment of this serial number billed on this invoice
-        ItemEntry.SetRange("Document Type", ItemEntry."Document Type"::"Sales Shipment");
-        ItemEntry.SetRange("Serial No.", serialNo);
-        ValueEntry.SetRange("Document Type", ValueEntry."Document Type"::"Sales Invoice");
-        ValueEntry.SetRange("Document No.", invoiceNo);
-        if ItemEntry.FindSet() then
-            repeat
-                ValueEntry.SetRange("Item Ledger Entry No.", ItemEntry."Entry No.");
-                Found := not ValueEntry.IsEmpty();
-            until Found or (ItemEntry.Next() = 0);
-        if (serialNo = '') or (not Found) then
-            Error('Serial number %1 is not on posted sales invoice %2.', serialNo, invoiceNo);
+        // one return order, one line for each serial number
+        foreach OneSerial in serialNo.Split(',') do begin
+            OneSerial := OneSerial.Trim();
+            if OneSerial <> '' then begin
+                FindShipmentLine(shipmentNo, CopyStr(OneSerial, 1, 50), ItemEntry, ShptLine);
 
-        // 1. create the sales return order
-        ShptLine.Get(ItemEntry."Document No.", ItemEntry."Document Line No.");
-        ReturnNo := DamagedMgt.CreateReturnOrder(ShptLine, serialNo);
+                SerialCount += 1;
+                InvoiceNo := GetInvoiceNo(ItemEntry."Entry No.");
+                if InvoiceNo <> '' then begin
+                    InvoicedCount += 1;
+                    if FirstInvoiceNo = '' then
+                        FirstInvoiceNo := InvoiceNo
+                    else
+                        if InvoiceNo <> FirstInvoiceNo then
+                            SameInvoice := false;
+                end;
 
-        Header.Get(Header."Document Type"::"Return Order", ReturnNo);
-        Invoice.CalcFields("Remaining Amount");
-        if Invoice."Remaining Amount" > 0 then begin
-            Header."Applies-to Doc. Type" := Header."Applies-to Doc. Type"::Invoice;
-            Header.Validate("Applies-to Doc. No.", invoiceNo);
-            Header.Modify(true);
+                if LineNo = 0 then
+                    DamagedMgt.CreateReturnHeader(ShptLine, Header);
+                LineNo += 10000;
+                DamagedMgt.AddSerialLine(Header, ShptLine, CopyStr(OneSerial, 1, 50), LineNo, returnReasonCode, locationCode);
+            end;
         end;
+        if LineNo = 0 then
+            Error('Enter at least one serial number.');
 
-        Line.Get(Header."Document Type", Header."No.", 10000);
-        Line.Validate("Return Qty. to Receive", 1);
-        Line.Modify(true);
+        Header.Get(Header."Document Type", Header."No.");
 
-        // 2. receive and invoice: posted return receipt + posted credit memo
-        // 3 and 4 (scrap, new sales order) run from codeunit 50160 during posting
+        // apply only when all serials are on the same open invoice
+        if (InvoicedCount = SerialCount) and SameInvoice then begin
+            Invoice.Get(FirstInvoiceNo);
+            Invoice.CalcFields("Remaining Amount");
+            if Invoice."Remaining Amount" > 0 then begin
+                Header."Applies-to Doc. Type" := Header."Applies-to Doc. Type"::Invoice;
+                Header.Validate("Applies-to Doc. No.", FirstInvoiceNo);
+            end;
+        end;
+        Header."Create Replacement" := backOrder;
+        Header.Modify(true);
+
+        // post once: one return receipt and one credit memo
         Header.Receive := true;
         Header.Invoice := true;
-        SalesPost.SetSuppressCommit(true); // a failure rolls back everything
+        SalesPost.SetSuppressCommit(true);
         SalesPost.Run(Header);
+
+        Result := StrSubstNo('Return order %1, credit memo %2', Header."No.", Header."Last Posting No.");
+
+        if not backOrder then
+            exit(Result + ', no new sales order');
 
         NewOrder.SetRange("Document Type", NewOrder."Document Type"::Order);
         NewOrder.SetRange("Your Reference", Header."Last Return Receipt No.");
         NewOrder.FindFirst();
-        exit(StrSubstNo('Return order %1, credit memo %2, new sales order %3',
-            ReturnNo, Header."Last Posting No.", NewOrder."No."));
+        exit(Result + StrSubstNo(', new sales order %1', NewOrder."No."));
+    end;
+
+    local procedure FindShipmentLine(ShipmentNo: Code[20]; SerialNo: Code[50]; var ItemEntry: Record "Item Ledger Entry"; var ShptLine: Record "Sales Shipment Line")
+    begin
+        ItemEntry.Reset();
+        ItemEntry.SetRange("Document Type", ItemEntry."Document Type"::"Sales Shipment");
+        ItemEntry.SetRange("Document No.", ShipmentNo);
+        ItemEntry.SetRange("Serial No.", SerialNo);
+        if not ItemEntry.FindFirst() then
+            Error('Serial number %1 is not on posted sales shipment %2.', SerialNo, ShipmentNo);
+
+        ShptLine.Get(ItemEntry."Document No.", ItemEntry."Document Line No.");
+    end;
+
+    local procedure GetInvoiceNo(ItemEntryNo: Integer): Code[20]
+    var
+        ValueEntry: Record "Value Entry";
+    begin
+        ValueEntry.SetRange("Item Ledger Entry No.", ItemEntryNo);
+        ValueEntry.SetRange("Document Type", ValueEntry."Document Type"::"Sales Invoice");
+        if ValueEntry.FindFirst() then
+            exit(ValueEntry."Document No.");
+        exit('');
     end;
 }

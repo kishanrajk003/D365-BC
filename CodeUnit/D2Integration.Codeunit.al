@@ -80,6 +80,10 @@ codeunit 50134 "LIMS Integration"
         NullValue: JsonValue;
     begin
         SalesHeader.TestField("Order Date");
+        SalesHeader.TestField("Manufacturing Date");
+        SalesHeader.TestField("Expiry Type");
+        SalesHeader.TestField("Expiry Date");
+
         SalesLine.SetRange("Document Type", SalesHeader."Document Type");
         SalesLine.SetRange("Document No.", SalesHeader."No.");
         SalesLine.SetRange(Type, SalesLine.Type::Item);
@@ -94,8 +98,14 @@ codeunit 50134 "LIMS Integration"
         Values.Add('sampleName', Item.Description);
         Values.Add('remarks', SalesHeader."External Document No.");
         Values.Add('batchSize', SalesLine.Quantity);
+        Values.Add('manufacturingDate', Format(SalesHeader."Manufacturing Date", 0, '<Month,2>/<Year4>'));
+        Values.Add('expiryDateType', Format(SalesHeader."Expiry Type"));
+        Values.Add('expiryDate', Format(SalesHeader."Expiry Date", 0, '<Month,2>/<Year4>'));
 
         // Hardcoded
+        Values.Add('batchSizeUnit', 1);
+        Values.Add('packSize', 1);
+        Values.Add('packSizeUnit', 1);
         Values.Add('sampledBy', 2);
         Values.Add('sampleType', 8);
         Values.Add('noOfDrumsSampled', 1);
@@ -104,14 +114,8 @@ codeunit 50134 "LIMS Integration"
         Values.Add('grade', 'Standard');
         Values.Add('supplier', 1);
         Values.Add('manufacturer', 9);
-        Values.Add('batchSizeUnit', 1);
-        Values.Add('packSize', 1);
-        Values.Add('packSizeUnit', 1);
         Values.Add('sampleSize', 1);
         Values.Add('sampleSizeUnit', 1);
-        Values.Add('manufacturingDate', '08/2026');
-        Values.Add('expiryDateType', 'Retest Date');
-        Values.Add('expiryDate', '08/2028');
         Values.Add('markAsApi', false);
         Values.Add('sendToMicrobiology', false);
         Values.Add('sendForRetention', false);

@@ -4,7 +4,10 @@ pageextension 50134 "LIMS Sales Order" extends "Sales Order"
     {
         addlast(General)
         {
-            field("LIMS Sent"; Rec."LIMS Sent") { ApplicationArea = All; }
+            field("Manufacturing Date"; Rec."Manufacturing Date") { ApplicationArea = All; }
+            field("Expiry Type"; Rec."Expiry Type") { ApplicationArea = All; }
+            field("Expiry Date"; Rec."Expiry Date") { ApplicationArea = All; }
+            field("Sample Sent"; Rec."LIMS Sent") { ApplicationArea = All; }
         }
     }
     actions

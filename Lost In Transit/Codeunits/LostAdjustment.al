@@ -1,21 +1,18 @@
 codeunit 50129 "TMS Lost Adjustment"
 {
-    TableNo = "TMS Lost Return Log";
+    InherentPermissions = X;
+    InherentEntitlements = X;
+
 
     Permissions = tabledata "TMS Lost Return Log" = M;
-    trigger OnRun()
-    begin
-        Adjust(Rec);
-    end;
 
     // All ledger postings and the completion marker must commit together.
     [CommitBehavior(CommitBehavior::Error)]
-    local procedure Adjust(var Log: Record "TMS Lost Return Log")
+    internal procedure Adjust(var Log: Record "TMS Lost Return Log"; AdjustmentReason: Code[10])
     var
         Receipt: Record "Return Receipt Header";
         Credit: Record "Sales Cr.Memo Header";
         Line: Record "Return Receipt Line";
-        Setup: Record "TMS Lost Return Setup";
         Reason: Record "Reason Code";
         SalesWorker: Codeunit "TMS Lost Sales Post";
     begin
@@ -33,18 +30,19 @@ codeunit 50129 "TMS Lost Adjustment"
         Credit.TestField("Lost In Transit");
         Credit.TestField("TMS Reference No.", Log."TMS Reference No.");
         Credit.TestField("Return Order No.", Log."Return Order No.");
-        Setup.Get('');
-        Setup.TestField("Adjustment Reason Code");
-        Reason.Get(Setup."Adjustment Reason Code");
+        Reason.Get(AdjustmentReason);
         Line.SetRange("Document No.", Receipt."No.");
         Line.SetRange(Type, Line.Type::Item);
         if not Line.FindSet() then
             Error('No item lines on return receipt %1.', Receipt."No.");
         repeat
-            Line.TestField("Return Reason Code", 'LIT-SCRAP');
+            if Log."Return Reason Code" = '' then
+                Line.TestField("Return Reason Code", 'LIT-SCRAP')
+            else
+                Line.TestField("Return Reason Code", Log."Return Reason Code");
             Line.TestField("Quantity Invoiced", Line.Quantity);
             SalesWorker.CheckLocation(Line."Location Code");
-            AdjustLine(Line, Reason.Code);
+            AdjustLine(Line, Reason.Code, Receipt."Posting Date");
         until Line.Next() = 0;
         Log.Adjusted := true;
         Log."Adjusted At" := CurrentDateTime();
@@ -53,7 +51,7 @@ codeunit 50129 "TMS Lost Adjustment"
         Log.Modify();
     end;
 
-    local procedure AdjustLine(Line: Record "Return Receipt Line"; Reason: Code[10])
+    local procedure AdjustLine(Line: Record "Return Receipt Line"; Reason: Code[10]; ReceiptPostingDate: Date)
     var
         Entry: Record "Item Ledger Entry";
         Total: Decimal;
@@ -69,13 +67,13 @@ codeunit 50129 "TMS Lost Adjustment"
                 if (Entry.Quantity <= 0) or (Entry."Remaining Quantity" <> Entry.Quantity) then
                     Error('Receipt entry %1 is no longer fully available. Check existing applications before retrying.', Entry."Entry No.");
                 Total += Entry.Quantity;
-                PostEntry(Line, Entry, Reason);
+                PostEntry(Line, Entry, Reason, ReceiptPostingDate);
             until Entry.Next() = 0;
         if (Total <= 0) or (Total <> Line."Quantity (Base)") then
             Error('Receipt %1 line %2 does not match its inventory entries.', Line."Document No.", Line."Line No.");
     end;
 
-    local procedure PostEntry(Line: Record "Return Receipt Line"; Entry: Record "Item Ledger Entry"; Reason: Code[10])
+    local procedure PostEntry(Line: Record "Return Receipt Line"; Entry: Record "Item Ledger Entry"; Reason: Code[10]; ReceiptPostingDate: Date)
     var
         Journal: Record "Item Journal Line";
         Item: Record Item;
@@ -86,7 +84,7 @@ codeunit 50129 "TMS Lost Adjustment"
         Item.Get(Entry."Item No.");
         Journal.Init();
         Journal."Line No." := Entry."Entry No.";
-        Journal.Validate("Posting Date", WorkDate());
+        Journal.Validate("Posting Date", ReceiptPostingDate);
         Journal."Document No." := Line."Document No.";
         Journal.Validate("Entry Type", Journal."Entry Type"::"Negative Adjmt.");
         Journal.Validate("Item No.", Entry."Item No.");

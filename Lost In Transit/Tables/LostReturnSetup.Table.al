@@ -1,5 +1,8 @@
 table 50123 "TMS Lost Return Setup"
 {
+    InherentPermissions = RIMDX;
+    InherentEntitlements = RIMDX;
+
     DataClassification = CustomerContent;
     fields
     {

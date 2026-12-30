@@ -1,21 +1,18 @@
 codeunit 50128 "TMS Lost Sales Post"
 {
-    TableNo = "TMS Lost Return Log";
+    InherentPermissions = X;
+    InherentEntitlements = X;
+
+    EventSubscriberInstance = Manual;
     Permissions = tabledata "TMS Lost Return Log" = M;
-    trigger OnRun()
-    begin
-        PostSales(Rec);
-    end;
 
     [CommitBehavior(CommitBehavior::Error)]
-    local procedure PostSales(var Log: Record "TMS Lost Return Log")
+    internal procedure PostSales(var Log: Record "TMS Lost Return Log")
     var
         Header: Record "Sales Header";
         Line: Record "Sales Line";
         Receipt: Record "Return Receipt Header";
         Credit: Record "Sales Cr.Memo Header";
-        Setup: Record "TMS Lost Return Setup";
-        Reason: Record "Reason Code";
         SalesPost: Codeunit "Sales-Post";
     begin
         Log.LockTable();
@@ -23,9 +20,7 @@ codeunit 50128 "TMS Lost Sales Post"
         Log.TestField("TMS Reference No.");
         if Log.Adjusted or (Log."Receipt No." <> '') then
             exit;
-        Setup.Get('');
-        Setup.TestField("Adjustment Reason Code");
-        Reason.Get(Setup."Adjustment Reason Code");
+
         Header.LockTable();
         Header.Get(Header."Document Type"::"Return Order", Log."Return Order No.");
         Header.TestField("Lost In Transit");
@@ -47,7 +42,10 @@ codeunit 50128 "TMS Lost Sales Post"
             Error('No item lines to return.');
         repeat
             Line.TestField(Type, Line.Type::Item);
-            Line.TestField("Return Reason Code", 'LIT-SCRAP');
+            if Log."Return Reason Code" = '' then
+                Line.TestField("Return Reason Code", 'LIT-SCRAP')
+            else
+                Line.TestField("Return Reason Code", Log."Return Reason Code");
             CheckLocation(Line."Location Code");
             if Line.Quantity <= 0 then
                 Error('Return line %1 must have a positive quantity.', Line."Line No.");
@@ -88,12 +86,22 @@ codeunit 50128 "TMS Lost Sales Post"
         Log.Modify();
     end;
 
+    // Bound only while CreateLostReturn posts an unapplied credit memo.
+    [EventSubscriber(ObjectType::Table, Database::"Gen. Journal Line", 'OnAfterCopyGenJnlLineFromSalesHeaderApplyTo', '', false, false)]
+    local procedure PreventApplyToOldest(SalesHeader: Record "Sales Header"; var GenJournalLine: Record "Gen. Journal Line")
+    begin
+        if (SalesHeader."Document Type" = SalesHeader."Document Type"::"Return Order") and
+           SalesHeader."Lost In Transit" and (SalesHeader."Applies-to Doc. No." = '')
+        then
+            GenJournalLine."Allow Application" := false;
+    end;
+
     procedure CheckLocation(LocationCode: Code[10])
     var
         Location: Record Location;
     begin
         if (LocationCode = '') or not Location.Get(LocationCode) then
-            Error('Set a valid default return location for LIT-SCRAP and check the return lines.');
+            Error('Set a valid return location and check the return lines.');
         if Location."Require Receive" or Location."Require Put-away" then
             Error('Location %1 requires a warehouse receipt or put-away. Use a return location with both options disabled.', LocationCode);
     end;
@@ -135,7 +143,5 @@ codeunit 50128 "TMS Lost Sales Post"
         Entry.TestField("Serial No.", SerialNo);
         Entry.TestField("Lot No.", LotNo);
         Shipment.Get(Entry."Document No.", Entry."Document Line No.");
-        if (Entry."Invoiced Quantity" <> Entry.Quantity) or (Shipment."Quantity Invoiced" <> Shipment.Quantity) then
-            Error('Invoice sales shipment %1, line %2 in full before posting this return.', Shipment."Document No.", Shipment."Line No.");
     end;
 }

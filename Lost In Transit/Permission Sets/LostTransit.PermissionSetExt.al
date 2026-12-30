@@ -1,0 +1,36 @@
+permissionset 50130 "TMS LOST API"
+{
+    Assignable = true;
+    Permissions =
+        codeunit "TMS Lost Return API" = X,
+        codeunit "TMS Lost Sales Post" = X,
+        codeunit "TMS Lost Adjustment" = X,
+        codeunit "Sales-Post" = X,
+        codeunit "Item Jnl.-Post Line" = X,
+        codeunit "Create Reserv. Entry" = X,
+        table "TMS Lost Return Log" = X,
+        tabledata "TMS Lost Return Log" = Rim,
+        tabledata "Sales Header" = RIM,
+        tabledata "Sales Line" = RIM,
+        tabledata "Reservation Entry" = RIMD,
+        tabledata "Return Reason" = R,
+        tabledata "Reason Code" = R,
+        tabledata "Sales Shipment Header" = R,
+        tabledata "Sales Shipment Line" = R,
+        tabledata "Sales Invoice Header" = R,
+        tabledata "Cust. Ledger Entry" = R,
+        tabledata "Detailed Cust. Ledg. Entry" = R,
+        tabledata "Return Receipt Header" = R,
+        tabledata "Return Receipt Line" = R,
+        tabledata "Sales Cr.Memo Header" = R,
+        tabledata "Value Entry" = R,
+        tabledata "Item Ledger Entry" = R,
+        tabledata "No. Series" = R,
+        tabledata "No. Series Line" = Rm,
+        tabledata "Sales & Receivables Setup" = R,
+        tabledata Customer = R,
+        tabledata Item = R,
+        tabledata "Item Unit of Measure" = R,
+        tabledata "Item Tracking Code" = R,
+        tabledata Location = R;
+}

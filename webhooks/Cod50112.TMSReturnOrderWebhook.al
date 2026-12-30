@@ -20,6 +20,9 @@ codeunit 50112 "TMS Return Order Webhook"
         if SalesHeader."Document Type" <> SalesHeader."Document Type"::"Return Order" then
             exit;
 
+        if SalesHeader."Lost In Transit" then
+            exit;
+
         QueueWebhook(SalesHeader);
     end;
 
@@ -37,7 +40,8 @@ codeunit 50112 "TMS Return Order Webhook"
     // ---------------------------------------------------------------
     trigger OnRun()
     begin
-        SendWebhook(Rec);
+        if not Rec."Lost In Transit" then
+            SendWebhook(Rec);
     end;
 
     local procedure SendWebhook(SalesHeader: Record "Sales Header")
